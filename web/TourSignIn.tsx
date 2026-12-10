@@ -107,7 +107,7 @@ export function TourSignIn({ provider, spec, tab, terminal, openAutomatically = 
               <summary>{tr('Use a sign-in code instead')}</summary>
               <form className="tm-row" onSubmit={submit}>
                 <input aria-label={tr('Authorization code')} placeholder={tr('Code from the sign-in page')} autoComplete="off" spellCheck={false} type="password" value={code} onChange={(e) => setCode(e.target.value)} />
-                <Button disabled={!code.trim()}>{submitted ? tr('Send again') : tr('Confirm code')}</Button>
+                <Button type="submit" disabled={!code.trim()}>{submitted ? tr('Send again') : tr('Confirm code')}</Button>
               </form>
             </details>
           )}
