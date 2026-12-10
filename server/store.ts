@@ -354,12 +354,30 @@ type Listener = (msg: unknown) => void;
 const listeners = new Set<Listener>();
 
 function load(): Task[] {
-  let list: Task[];
+  let text: string;
   try {
-    list = JSON.parse(fs.readFileSync(TASKS_FILE, 'utf8')) as Task[];
+    text = fs.readFileSync(TASKS_FILE, 'utf8');
+  } catch (e) {
+    // Only a missing file starts empty; any other read error must not start empty and overwrite tasks.json.
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw new Error(`tasks.json could not be read: ${(e as Error).message}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
   } catch {
+    const aside = `${TASKS_FILE}.broken-${Date.now()}`;
+    fs.renameSync(TASKS_FILE, aside);
+    console.error(`[store] tasks.json did not read as JSON; kept as ${path.basename(aside)}`);
     return [];
   }
+  if (!Array.isArray(parsed)) {
+    const aside = `${TASKS_FILE}.broken-${Date.now()}`;
+    fs.renameSync(TASKS_FILE, aside);
+    console.error(`[store] tasks.json is not a list; kept as ${path.basename(aside)}`);
+    return [];
+  }
+  const list = parsed as Task[];
   let commands: Record<string, unknown[]> = {};
   try {
     commands = JSON.parse(fs.readFileSync(COMMANDS_FILE, 'utf8')) as Record<string, unknown[]>;
@@ -382,7 +400,13 @@ const taskFile = new TaskFileCache<Task>(60, (id) => {
 });
 function writeAtomic(file: string, text: string | Buffer) {
   const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, text);
+  const fd = fs.openSync(tmp, 'w');
+  try {
+    fs.writeFileSync(fd, text);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
   fs.renameSync(tmp, file);
 }
 const unwritten = new Map<string, string>();
