@@ -26,6 +26,7 @@ import {
   configProblems,
   entryKey,
   existingOf,
+  fieldProblem,
   fieldShown,
   fieldsOf,
   initialValues,
@@ -253,7 +254,7 @@ export function ProviderWizard({ initialKind, onClose, onAdded }: { initialKind?
                     onChange={(e) => setValues((x) => ({ ...x, [f.id]: f.type === 'keyName' ? e.target.value.toUpperCase() : e.target.value }))}
                     placeholder={f.placeholder}
                     spellCheck={false}
-                    aria-invalid={!!error && !!configProblems(entry.kind, values).length || undefined}
+                    aria-invalid={(!!error && !!fieldProblem(entry.kind, f, values)) || undefined}
                   />
                   {f.hint && <span className="wiz-hint">{tr(f.hint)}</span>}
                 </label>
