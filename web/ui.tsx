@@ -2,7 +2,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { I } from "./icons.tsx";
 import { useT } from "./i18n.ts";
-import { edgeHi, enabledOf, listId, optionId, stepHi, typeHi } from "./ui/select.ts";
+import { canPick, edgeHi, enabledOf, listId, optionId, stepHi, typeHi } from "./ui/select.ts";
 
 // The shared parts: one import for every page (docs/design-system.md).
 export { Button, IconButton, CloseX, Badge, Card, Dot, Chip, Menu, MenuSep, Empty, Progress, Segmented, type SegOption, Notice, Kbd, Switch, Icon, Spinner, type IconName } from "./ui/parts.tsx";
@@ -42,7 +42,7 @@ export function Select({ value, options, onChange, ariaLabel, className = "", di
   const box = useRef<HTMLSpanElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const uid = useId();
-  const cur = options.find((o) => o.value === value);
+  const cur = options.find((o) => !o.heading && o.value === value);
   const signs = options.some((o) => o.icon && !o.heading);
   useEffect(() => {
     if (!open) return;
@@ -55,13 +55,13 @@ export function Select({ value, options, onChange, ariaLabel, className = "", di
   }, [open, hi]);
   const show = () => {
     if (disabled) return;
-    const at = options.findIndex((o) => o.value === value);
+    const at = options.findIndex((o) => canPick(o) && o.value === value);
     setHi(at >= 0 ? at : (enabledOf(options)[0] ?? 0));
     setOpen(true);
   };
   const pick = (i: number) => {
     const o = options[i];
-    if (!o || o.disabled) return;
+    if (!canPick(o)) return;
     setOpen(false);
     if (o.value !== value) onChange(o.value);
   };
@@ -86,7 +86,7 @@ export function Select({ value, options, onChange, ariaLabel, className = "", di
   };
   return (
     <span ref={box} className={`select ${open ? "open" : ""} ${className}`}>
-      <button type="button" role="combobox" className="select-btn" aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId(uid) : undefined} aria-activedescendant={open && options[hi] ? optionId(uid, hi) : undefined} aria-labelledby={`${uid}n ${uid}v`} aria-invalid={invalid || undefined} disabled={disabled} data-tip={open ? undefined : tip} onClick={() => (open ? setOpen(false) : show())} onKeyDown={onKey}>
+      <button type="button" role="combobox" className="select-btn" aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId(uid) : undefined} aria-activedescendant={open && canPick(options[hi]) ? optionId(uid, hi) : undefined} aria-labelledby={`${uid}n ${uid}v`} aria-invalid={invalid || undefined} disabled={disabled} data-tip={open ? undefined : tip} onClick={() => (open ? setOpen(false) : show())} onKeyDown={onKey}>
         {/* The name is "<label> <value>", so the visible value is part of it (WCAG 2.5.3, label in name). */}
         <span id={`${uid}n`} hidden>
           {ariaLabel}

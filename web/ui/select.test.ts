@@ -2,7 +2,7 @@
 // the ids the button names it by for a screen reader.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { edgeHi, enabledOf, listId, optionId, stepHi, typeHi, type SelectRow } from "./select.ts";
+import { canPick, edgeHi, enabledOf, listId, optionId, stepHi, typeHi, type SelectRow } from "./select.ts";
 
 const rows = (...labels: string[]): SelectRow[] => labels.map((l) => (l.startsWith("-") ? { label: l.slice(1), disabled: true } : { label: l }));
 const ALL = rows("Apple", "Banana", "Cherry");
@@ -90,4 +90,28 @@ test("typeHi: matches the short text when an option has one, and ignores a label
   assert.equal(typeHi(list, 0, "z"), 1);
   assert.equal(typeHi(list, 0, "l"), 0);
   assert.equal(typeHi(list, 1, "a"), 0);
+});
+
+test("heading rows without disabled: true are never pickable or reachable by keyboard", () => {
+  const grouped: SelectRow[] = [
+    { label: "Claude", heading: true },
+    { label: "Haiku" },
+    { label: "OpenAI", heading: true },
+    { label: "GPT-5" },
+    { label: "Local", heading: true },
+  ];
+  assert.deepEqual(enabledOf(grouped), [1, 3]);
+  assert.equal(canPick(grouped[0]), false);
+  assert.equal(canPick(grouped[1]), true);
+  assert.equal(canPick({ label: "Off", disabled: true }), false);
+  assert.equal(canPick(undefined), false);
+  assert.equal(edgeHi(grouped, 3, "first"), 1);
+  assert.equal(edgeHi(grouped, 1, "last"), 3);
+  assert.equal(stepHi(grouped, 1, -1), 1);
+  assert.equal(stepHi(grouped, 1, 1), 3);
+  assert.equal(stepHi(grouped, 3, 1), 3);
+  assert.equal(stepHi(grouped, 0, 1), 1);
+  assert.equal(typeHi(grouped, 1, "c"), 1);
+  assert.equal(typeHi(grouped, 1, "o"), 1);
+  assert.equal(typeHi(grouped, 1, "g"), 3);
 });

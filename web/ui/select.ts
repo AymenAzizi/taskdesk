@@ -2,7 +2,10 @@
 // which option that is. Pure, so the rules are tested without a browser (select.test.ts).
 
 /** What the rules need of an option: whether it can be picked, and its text for typing a letter. */
-export type SelectRow = { disabled?: boolean; short?: string; label?: unknown };
+export type SelectRow = { disabled?: boolean; heading?: boolean; short?: string; label?: unknown };
+
+/** Whether a row is an actual choice (neither disabled nor a group heading). */
+export const canPick = (o: SelectRow | undefined): boolean => !!o && !o.disabled && !o.heading;
 
 /** The id of the list, for the button's aria-controls. */
 export const listId = (uid: string) => `${uid}l`;
@@ -10,7 +13,7 @@ export const listId = (uid: string) => `${uid}l`;
 export const optionId = (uid: string, i: number) => `${uid}o${i}`;
 
 /** The indexes of the options that can be picked, in order. */
-export const enabledOf = (options: SelectRow[]) => options.map((o, i) => (o.disabled ? -1 : i)).filter((i) => i >= 0);
+export const enabledOf = (options: SelectRow[]) => options.map((o, i) => (canPick(o) ? i : -1)).filter((i) => i >= 0);
 
 /** ↑ ↓: the next option that can be picked, stopping at the ends. From a highlight that cannot be picked, the first one. */
 export function stepHi(options: SelectRow[], hi: number, d: 1 | -1): number {
@@ -32,7 +35,7 @@ export function typeHi(options: SelectRow[], hi: number, key: string): number {
     const i = (hi + j) % n;
     const o = options[i];
     const t = o.short ?? (typeof o.label === "string" ? o.label : "");
-    if (!o.disabled && t.toLowerCase().startsWith(key.toLowerCase())) return i;
+    if (canPick(o) && t.toLowerCase().startsWith(key.toLowerCase())) return i;
   }
   return hi;
 }
