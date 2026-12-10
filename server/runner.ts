@@ -1188,13 +1188,14 @@ async function deliver(task: Task, ev: ChatEvent, text: string, agentText: strin
       const owner = isMultiplayer() && task.owner ? getPerson(task.owner) : undefined;
       const text2 = await uploadsForSession(task, placeOf(task), owner ?? null, forAgent, incog);
       // The turn ended while the files were copied: the message goes to the turn running now, or starts the next one.
-      if (run.inbox.closed || running.get(taskId) !== run) {
-        const now = running.get(taskId);
-        const full = incog || command ? text2 : text2 + note + (by === 'orchestrator' ? '' : stillOpen(taskId));
-        if (now && !now.parked && !now.inbox.closed) return void now.inbox.push(full, ids);
+      // A closed inbox on an active turn (non-Claude engines, or Claude settling) still queues into `inbox.late`.
+      const now = running.get(taskId);
+      const full = incog || command ? text2 : text2 + note + (by === 'orchestrator' ? '' : stillOpen(taskId));
+      if (now !== run || run.parked) {
+        if (now && !now.parked) return void now.inbox.push(full, ids);
         return void (await runTurn(getTask(taskId) ?? task, incog || command ? text2 : text2 + note, mode, by, askId, false, who, ids));
       }
-      run.inbox.push(incog || command ? text2 : text2 + note + (by === 'orchestrator' ? '' : stillOpen(taskId)), ids);
+      run.inbox.push(full, ids);
       return;
     }
     await runTurn(task, forAgent, mode, by, askId, false, who, ids, opts.explain !== undefined);
