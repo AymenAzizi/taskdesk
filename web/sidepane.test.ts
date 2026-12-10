@@ -58,6 +58,32 @@ new file mode 100644
   assert.equal(f[1].lines[0].kind, 'meta');
 });
 
+test('splitDiff: keeps hunk lines starting with -- or ++ and does not hijack the file path', () => {
+  const d = `diff --git a/query.sql b/query.sql
+index 1..2 100644
+--- a/query.sql
++++ b/query.sql
+@@ -1,3 +1,4 @@
+ SELECT 1;
+--- old SQL comment
++-- new SQL comment
++++ b/not-a-file.sql
++++ note
+`;
+  const [f] = splitDiff(d);
+  assert.equal(f.path, 'query.sql');
+  assert.equal(f.adds, 3);
+  assert.equal(f.dels, 1);
+  assert.deepEqual(f.lines, [
+    { kind: 'hunk', text: '@@ -1,3 +1,4 @@' },
+    { kind: 'ctx', text: 'SELECT 1;' },
+    { kind: 'del', text: '-- old SQL comment' },
+    { kind: 'add', text: '-- new SQL comment' },
+    { kind: 'add', text: '++ b/not-a-file.sql' },
+    { kind: 'add', text: '++ note' },
+  ]);
+});
+
 test('statusWord', () => {
   assert.equal(statusWord('??'), 'New');
   assert.equal(statusWord('M'), 'Changed');

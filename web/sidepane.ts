@@ -45,25 +45,31 @@ export type FileDiff = { path: string; adds: number; dels: number; lines: DiffLi
 export function splitDiff(diff: string): FileDiff[] {
   const files: FileDiff[] = [];
   let cur: FileDiff | null = null;
+  let inHunk = false;
   for (const line of diff.split('\n')) {
     if (line.startsWith('diff --git ')) {
       const m = / b\/(.+)$/.exec(line);
       cur = { path: m ? m[1] : line.slice(11), adds: 0, dels: 0, lines: [] };
+      inHunk = false;
       files.push(cur);
       continue;
     }
     if (!cur) continue;
-    if (line.startsWith('+++ ') || line.startsWith('--- ')) {
-      const m = /^\+\+\+ b\/(.+)$/.exec(line);
-      if (m) cur.path = m[1];
-      continue;
+    if (!inHunk) {
+      if (line.startsWith('+++ ') || line.startsWith('--- ')) {
+        const m = /^\+\+\+ b\/(.+)$/.exec(line);
+        if (m) cur.path = m[1];
+        continue;
+      }
+      if (/^(index |new file mode|deleted file mode|similarity index|rename from|rename to|old mode|new mode|Binary files)/.test(line)) {
+        if (line.startsWith('Binary files')) cur.lines.push({ kind: 'meta', text: 'Binary file' }); // i18n-ignore: translated where shown (SidePane.tsx)
+        continue;
+      }
     }
-    if (/^(index |new file mode|deleted file mode|similarity index|rename from|rename to|old mode|new mode|Binary files)/.test(line)) {
-      if (line.startsWith('Binary files')) cur.lines.push({ kind: 'meta', text: 'Binary file' }); // i18n-ignore: translated where shown (SidePane.tsx)
-      continue;
-    }
-    if (line.startsWith('@@')) cur.lines.push({ kind: 'hunk', text: line });
-    else if (line.startsWith('+')) {
+    if (line.startsWith('@@')) {
+      inHunk = true;
+      cur.lines.push({ kind: 'hunk', text: line });
+    } else if (line.startsWith('+')) {
       cur.adds++;
       cur.lines.push({ kind: 'add', text: line.slice(1) });
     } else if (line.startsWith('-')) {
