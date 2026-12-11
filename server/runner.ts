@@ -2758,6 +2758,7 @@ async function acpTurnEnd(task: Task, run: Run, provider: Provider, flavor: AcpF
       updateTask(task.id, { reportedContext: undefined });
     }
   } catch (e) {
+    if (run.relay?.gone) return;
     t.updates.flush();
     run.outcome.lastText = t.updates.last;
     if (run.abort.signal.aborted) {
@@ -2944,7 +2945,10 @@ async function agyReattach(task: Task, run: Run, provider: Provider, snap: Relay
     run.unit = snap.unit;
     const child = engineRelay(taskOwner(task), 'agy', [], { cwd: task.cwd, unit: snap.unit, attach: { from: snap.offset, replay: snap.pending } });
     run.relay = child;
-    child.stdout.on('data', () => (run.lastMsgAt = Date.now()));
+    // Only bytes that came from the live relay count (replayed snap.pending lines keep child.offset at snap.offset).
+    child.stdout.on('data', () => {
+      if (child.offset > snap.offset) run.lastMsgAt = Date.now();
+    });
     const toolEvents = run.toolEvents ?? new Map<string, string>();
     run.toolEvents = toolEvents;
     const updates = acpUpdates(task, names.length ? names : eng.servers.filter((n) => n !== 'taskdesk'), toolEvents);
@@ -4988,6 +4992,7 @@ async function reattach(t: Task, snap: RelaySnap, queued: string[], asked: boole
       throw e;
     }
     if (!run.lastMsgAt && run.relay?.gone) {
+      console.error(`[${t.id}] reattach: relay is gone, resuming the session instead`);
       fellBack = true;
       run.parked = true;
     }

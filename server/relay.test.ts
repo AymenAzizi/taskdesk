@@ -137,7 +137,26 @@ test('relay: an offset it no longer has, or no relay, is "gone" (exit 75)', asyn
   relay.kill('SIGTERM');
   await until(() => relay.exitCode !== null || relay.signalCode !== null);
   const c = attach(path.join(dir, 'none.sock'), 0);
-  assert.notEqual(await exited(c.child), 0);
+  assert.equal(await exited(c.child), RELAY_GONE);
+  assert.equal(c.child.gone, true, 'missing relay marks gone');
+});
+
+test('RelayChild: attach exit 75 sets gone, while a relayed child exiting 75 does not', async () => {
+  const p1 = fakeProc();
+  const c1 = new RelayChild(p1 as never, { from: 42, proto: 'jsonrpc', stopUnit: () => {} });
+  const end1 = exited(c1);
+  p1.stderr.write('taskdesk-relay: the session is gone\n');
+  p1.emit('exit', RELAY_GONE, null);
+  assert.equal(await end1, RELAY_GONE);
+  assert.equal(c1.gone, true);
+
+  const p2 = fakeProc();
+  const c2 = new RelayChild(p2 as never, { from: 42, proto: 'jsonrpc', stopUnit: () => {} });
+  const end2 = exited(c2);
+  p2.stdout.write(`\0x ${RELAY_GONE}\n`);
+  p2.emit('exit', 0, null);
+  assert.equal(await end2, RELAY_GONE);
+  assert.equal(c2.gone, false, 'exit 75 from the relayed child itself is not a gone relay');
 });
 
 /** A fake attach process: the SDK side of RelayChild without any process. */
