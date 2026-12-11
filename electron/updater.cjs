@@ -152,6 +152,11 @@ function pointerTag(release) {
   return m ? m[1] : null;
 }
 
+/** Whether a desktop release was built from a hotfix release/X.Y branch (not for the edge channel). */
+function isHotfixRelease(release) {
+  return /<!--\s*release-branch:\s*release\/\d+\.\d+\s*-->/.test(String(release?.body || ''));
+}
+
 const versionOfTag = (tag) => (TAG.exec(String(tag || '')) || []).slice(1).join('.');
 
 /**
@@ -172,7 +177,7 @@ function releaseSource({ fetch, repo = REPO, list = `https://api.github.com/repo
     return data;
   };
   const source = async (channel) => {
-    if (channel === 'edge') return (await get(list)) || [];
+    if (channel === 'edge') return ((await get(list)) || []).filter((r) => !isHotfixRelease(r));
     const tags = [];
     for (const name of channel === 'beta' ? ['beta', 'stable'] : ['stable']) {
       const t = pointerTag(await get(`https://api.github.com/repos/${repo}/releases/tags/desktop-${name}`));
@@ -689,4 +694,4 @@ function setupLinux({ app, net, shell, kind, appImage = process.env.APPIMAGE, re
   };
 }
 
-module.exports = { shownOf, channelOf, channelFile, updateChannel, setUpdateChannel, startChannel, firstChannel, ownChannel, pointerTag, releaseSource, squirrelEvent, pickRelease, pickMacRelease, macAssets, MAC_ZIP, MAC_FEED, newer, downloadedBytes, updateExe, windowsIdentity, handleSquirrelEvent, setup, linuxAsset, pickLinuxRelease, parseSums, swapAppImage, setupLinux, REPO, SQUIRREL_ID };
+module.exports = { shownOf, channelOf, channelFile, updateChannel, setUpdateChannel, startChannel, firstChannel, ownChannel, pointerTag, isHotfixRelease, releaseSource, squirrelEvent, pickRelease, pickMacRelease, macAssets, MAC_ZIP, MAC_FEED, newer, downloadedBytes, updateExe, windowsIdentity, handleSquirrelEvent, setup, linuxAsset, pickLinuxRelease, parseSums, swapAppImage, setupLinux, REPO, SQUIRREL_ID };

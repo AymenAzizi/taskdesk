@@ -45,7 +45,7 @@ name: Desktop release (Mac, Windows, Linux)
 #   helper ships without the group, and approvals on a computer need the Computer guard.
 on:
   push:
-    branches: [master]
+    branches: [master, 'release/*']
     paths:
       - 'electron/**'
       - 'assets/Taskdesk.ico'
@@ -102,6 +102,7 @@ jobs:
       mac: ${{ steps.decide.outputs.mac }}
       shown: ${{ steps.decide.outputs.shown }}
       build: ${{ steps.decide.outputs.build }}
+      hotfix_branch: ${{ steps.decide.outputs.hotfix_branch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
@@ -113,23 +114,33 @@ jobs:
       - id: decide
         run: |
           fp="$(node scripts/build-desktop.mjs --fingerprint)"
-          last="$(gh release list --limit 50 --json tagName,isDraft --jq '[.[] | select(.isDraft | not) | select(.tagName | test("^desktop-v[0-9]+\\.[0-9]+\\.[0-9]+$"))][0].tagName // ""')"
+          shown="$(node -p "require('./package.json').version")"
+          mm="$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')")"
+          hotfix_branch=""
+          tag_re='^desktop-v[0-9]+\\.[0-9]+\\.[0-9]+$'
+          if [[ "$GITHUB_REF_NAME" =~ ^release/[0-9]+\.[0-9]+$ ]]; then
+            hotfix_branch="$GITHUB_REF_NAME"
+            mm_re="${mm//./\\\\.}"
+            tag_re="^desktop-v${mm_re}\\\\.[0-9]+$"
+          fi
+          last="$(gh release list --limit 50 --json tagName,isDraft --jq "[.[] | select(.isDraft | not) | select(.tagName | test(\"$tag_re\"))][0].tagName // \"\"")"
           prev=""
           if [ -n "$last" ]; then prev="$(gh release view "$last" --json body --jq '.body' | sed -n 's/^Fingerprint: `\([0-9a-f]*\)`.*/\1/p' | head -1)"; fi
-          echo "fingerprint $fp, newest release ${last:-none} ($prev)"
+          echo "fingerprint $fp, newest release ${last:-none} ($prev)${hotfix_branch:+ (hotfix $hotfix_branch)}"
           if [ "$fp" = "$prev" ] && [ "${{ inputs.force }}" != "true" ]; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
             echo "The app did not change since the newest release, nothing to publish." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          version="$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')").${GITHUB_RUN_NUMBER}"
+          version="${mm}.${GITHUB_RUN_NUMBER}"
           echo "publish=true" >> "$GITHUB_OUTPUT"
           # What a person sees: package.json's version and the build (the run number, the technical version's last part).
-          echo "shown=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "shown=$shown" >> "$GITHUB_OUTPUT"
           echo "build=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "previous=$last" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "fingerprint=$fp" >> "$GITHUB_OUTPUT"
+          echo "hotfix_branch=$hotfix_branch" >> "$GITHUB_OUTPUT"
           if [ -f scripts/desktop-mac.mjs ]; then echo "mac=true" >> "$GITHUB_OUTPUT"; fi
 
   windows:
@@ -478,7 +489,15 @@ jobs:
           # The signature of SHA256SUMS (scripts/linux-repo.mjs); the repository indexes are made by desktop-channel.yml.
           node ../src/scripts/linux-repo.mjs sign --key "$LINUX_KEY" SHA256SUMS
           repo="https://github.com/${{ github.repository }}/releases/download/desktop"
-          notes="$(printf 'Taskdesk desktop %s.\n\n**macOS**: %s\n\n**Windows**: download **TaskdeskSetup.exe** and run it (per person, no admin; code-signed). The app updates itself; File › Update Now gets a new version at once. Taskdesk-win32-x64.zip is the same app without installer and without updates.\n\n**Linux**: download **Taskdesk-x86_64.AppImage** (or -aarch64), make it executable and start it; it adds itself to the menu, starts at sign-in and updates itself (File › Update Now). Or install **taskdesk_amd64.deb** / **taskdesk-x86_64.rpm** (also arm64/aarch64) with apt or dnf: the package adds our signed repository, so `sudo apt upgrade` / `sudo dnf upgrade` keeps it current (SETUP.md 6b3).\n\nThe newest stable version is always at %s/<file>; this build is on the edge channel until it is promoted (docs/RELEASING.md). SHA256SUMS lists every file, SHA256SUMS.asc is its signature (key: taskdesk.asc on the release desktop).\n\nVersion: %s (the updaters compare %s)\nCommit: %s\nFingerprint: `%s`\n' "$shown" "$mac_notes" "$repo" "$shown" "$v" "$GITHUB_SHA" "${{ needs.decide.outputs.fingerprint }}")"
+          hotfix_branch="${{ needs.decide.outputs.hotfix_branch }}"
+          if [ -n "$hotfix_branch" ]; then
+            channel_note="this hotfix build from $hotfix_branch is not on the edge channel; promote.yml puts it on beta and stable (docs/RELEASING.md)."
+            hotfix_meta="$(printf '\nBranch: %s\n<!-- release-branch: %s -->' "$hotfix_branch" "$hotfix_branch")"
+          else
+            channel_note="this build is on the edge channel until it is promoted (docs/RELEASING.md)."
+            hotfix_meta=""
+          fi
+          notes="$(printf 'Taskdesk desktop %s.\n\n**macOS**: %s\n\n**Windows**: download **TaskdeskSetup.exe** and run it (per person, no admin; code-signed). The app updates itself; File › Update Now gets a new version at once. Taskdesk-win32-x64.zip is the same app without installer and without updates.\n\n**Linux**: download **Taskdesk-x86_64.AppImage** (or -aarch64), make it executable and start it; it adds itself to the menu, starts at sign-in and updates itself (File › Update Now). Or install **taskdesk_amd64.deb** / **taskdesk-x86_64.rpm** (also arm64/aarch64) with apt or dnf: the package adds our signed repository, so `sudo apt upgrade` / `sudo dnf upgrade` keeps it current (SETUP.md 6b3).\n\nThe newest stable version is always at %s/<file>; %s SHA256SUMS lists every file, SHA256SUMS.asc is its signature (key: taskdesk.asc on the release desktop).\n\nVersion: %s (the updaters compare %s)\nCommit: %s\nFingerprint: `%s`%s\n' "$shown" "$mac_notes" "$repo" "$channel_note" "$shown" "$v" "$GITHUB_SHA" "${{ needs.decide.outputs.fingerprint }}" "$hotfix_meta")"
           # A draft first: the installed apps see the release only once every file is there.
           gh release create "$tag" -R "${{ github.repository }}" --draft --target "$GITHUB_SHA" --title "Taskdesk desktop $shown" --notes "$notes" "${files[@]}" SHA256SUMS SHA256SUMS.asc
           gh release edit "$tag" -R "${{ github.repository }}" --draft=false --latest=false
@@ -530,4 +549,9 @@ jobs:
             echo "$prev has no AppImage yet (the first Linux release): nothing to update from." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          xvfb-run -a scripts/linux-install-check.sh -A previous -VersionA "${prev#desktop-v}" -B github -VersionB ${{ needs.decide.outputs.version }} -NoDeb
+          if [ -n '${{ needs.decide.outputs.hotfix_branch }}' ]; then
+            gh release download "desktop-v${{ needs.decide.outputs.version }}" --pattern Taskdesk-x86_64.AppImage --dir current
+            xvfb-run -a scripts/linux-install-check.sh -A previous -VersionA "${prev#desktop-v}" -B current -VersionB ${{ needs.decide.outputs.version }} -NoDeb
+          else
+            xvfb-run -a scripts/linux-install-check.sh -A previous -VersionA "${prev#desktop-v}" -B github -VersionB ${{ needs.decide.outputs.version }} -NoDeb
+          fi

@@ -2,8 +2,9 @@ name: Promote
 
 # Service and desktop promote on every release (docs/RELEASING.md). Manual betas can also opt into iPhone,
 # Android, or both. Stable inherits the exact phone builds and platform selection of its source beta.
-# Scheduled runs only promote service and desktop. They skip on regressions, missing builds or checks, or
+# Scheduled runs only promote service and desktop from master. They skip on regressions, missing builds or checks, or
 # when the last beta is under 20 hours old. NIGHTLY_BETA and STABLE_PROMOTE pause their respective channels.
+# Hotfixes for an older stable promote from release/X.Y via inputs.branch without touching edge.
 on:
   schedule:
     - cron: '17 2 * * *' # 04:17 in Berlin in summer (CEST); off the full hour, when GitHub's schedules are busiest
@@ -16,8 +17,12 @@ on:
         options: [beta, stable]
         default: beta
         required: true
+      branch:
+        description: 'Branch to promote from (empty: master; release/X.Y for a hotfix)'
+        required: false
+        default: ''
       commit:
-        description: 'Commit (beta: any master commit; stable: a commit that was a beta). Empty: the newest that fits.'
+        description: 'Commit (beta: any commit on branch; stable: a commit that was a beta). Empty: the newest that fits.'
         required: false
         default: ''
       platforms:
@@ -106,13 +111,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TO: ${{ inputs.to || 'beta' }}
+          BRANCH: ${{ inputs.branch }}
           COMMIT: ${{ inputs.commit }}
           PLATFORMS: ${{ inputs.platforms || 'server,desktop' }}
           PLAY_PROMOTE: ${{ vars.PLAY_PROMOTE }}
           NIGHTLY: ${{ (github.event_name == 'schedule' || inputs.nightly) && '--nightly' || '' }}
           # A token that may tag such a commit: the release app or RELEASE_TOKEN (docs/RELEASING.md, "Release token").
           HAS_RELEASE_TOKEN: ${{ vars.RELEASE_APP_CLIENT_ID != '' || secrets.RELEASE_TOKEN != '' }}
-        run: node scripts/promote.mjs plan --to "$TO" --commit "$COMMIT" --platforms "$PLATFORMS" --out "$RUNNER_TEMP/plan.json" $NIGHTLY ${{ inputs.older_desktop && '--older-desktop' || '' }} ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: node scripts/promote.mjs plan --to "$TO" ${BRANCH:+--branch "$BRANCH"} --commit "$COMMIT" --platforms "$PLATFORMS" --out "$RUNNER_TEMP/plan.json" $NIGHTLY ${{ inputs.older_desktop && '--older-desktop' || '' }} ${{ inputs.dry_run && '--dry-run' || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.plan.outcome == 'success'
         with:

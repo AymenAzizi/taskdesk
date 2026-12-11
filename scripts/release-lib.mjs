@@ -34,6 +34,12 @@ export const nextPatch = (version) => { const v = parseVersion(version); if (!v)
  */
 export const nextMinor = (version) => { const v = parseVersion(version); if (!v) throw new Error(`Not a version: ${version}`); return `${v.major}.${v.minor + 1}.0` }
 
+/** "release/0.4" → { major: 0, minor: 4, prefix: "0.4" }; null for any other branch name. */
+export function parseReleaseBranch(branch) {
+  const m = /^release\/(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(String(branch ?? '').trim())
+  return m ? { major: +m[1], minor: +m[2], prefix: `${m[1]}.${m[2]}` } : null
+}
+
 /** The release tags among `tags` (names), newest first: { tag, version, beta }. */
 export function releaseTags(tags) {
   return tags.map((tag) => ({ tag, v: /^v/.test(tag) ? parseVersion(tag) : null })).filter((t) => t.v)
@@ -48,11 +54,23 @@ export const newestBeta = (tags) => releaseTags(tags).find((t) => t.beta !== nul
  * tag can never name another one). After a stable vX.Y.Z, package.json moves on only with the version bump pull request
  * (promote.mjs changelog, branch changelog-vX.Y.Z); until it is merged no beta can be made.
  */
-export function versionGap(pkgVersion, tags) {
+export function versionGap(pkgVersion, tags, { releaseBranch } = {}) {
   const v = parseVersion(pkgVersion ?? '')
   if (!v || v.beta !== null) return `package.json has no plain version: ${pkgVersion}.`
+  const rb = releaseBranch ? parseReleaseBranch(releaseBranch) : null
+  if (releaseBranch && !rb) return `Not a release branch: ${releaseBranch} (expected release/X.Y).`
+  if (rb && (v.major !== rb.major || v.minor !== rb.minor)) {
+    return `package.json is ${pkgVersion}, which does not match ${releaseBranch} (expected ${rb.prefix}.Z).`
+  }
   const stable = newestStable(tags)
   if (!stable || compareVersions(pkgVersion, stable.version) > 0) return null
+  if (rb) {
+    const sv = parseVersion(stable.version)
+    if (sv.major === rb.major && sv.minor === rb.minor) {
+      return `package.json is ${pkgVersion}, which is already released as the stable ${stable.tag}: raise package.json, ios/project.yml and android/VERSION on ${releaseBranch} to ${nextPatch(stable.version)}, then make the beta.`
+    }
+    return `package.json is ${pkgVersion}, which is not newer than the stable ${stable.tag}: ${releaseBranch} is older than the current stable release.`
+  }
   return `package.json is ${pkgVersion}, which is already released as the stable ${stable.tag}: merge the version bump first (the pull request of the branch changelog-${stable.tag}, which raises package.json, ios/project.yml and android/VERSION to ${nextMinor(stable.version)}), then make the beta.`
 }
 
@@ -60,8 +78,8 @@ export function versionGap(pkgVersion, tags) {
  * The version a new beta gets: always package.json's at the beta's commit, the version every build of that commit
  * shows. Throws (versionGap) when that version is already released as a stable.
  */
-export function betaVersion(pkgVersion, tags) {
-  const gap = versionGap(pkgVersion, tags)
+export function betaVersion(pkgVersion, tags, opts) {
+  const gap = versionGap(pkgVersion, tags, opts)
   if (gap) throw Object.assign(new Error(gap), { versionGap: true })
   return formatVersion({ ...parseVersion(pkgVersion), beta: null })
 }
@@ -164,10 +182,10 @@ export function ciState(own, pr = null, required = REQUIRED_CHECKS) {
 }
 export const isGreen = (state) => state === 'green' || state === 'green-pr'
 
-/** The entries ("- " lines and their continuation lines) of the "## Unreleased" section of a CHANGELOG. */
-export function unreleasedEntries(md) {
+/** The entries ("- " lines and their continuation lines) of a CHANGELOG section matching `heading`. */
+function sectionEntries(md, heading) {
   const lines = md.split('\n')
-  const start = lines.findIndex((l) => /^## Unreleased\s*$/.test(l))
+  const start = lines.findIndex((l) => heading.test(l))
   if (start < 0) return []
   const entries = []
   for (let i = start + 1; i < lines.length && !/^## /.test(lines[i]); i++) {
@@ -175,6 +193,15 @@ export function unreleasedEntries(md) {
     else if (/^\s+\S/.test(lines[i]) && entries.length) entries[entries.length - 1] += `\n${lines[i]}`
   }
   return entries
+}
+
+/** The entries ("- " lines and their continuation lines) of the "## Unreleased" section of a CHANGELOG. */
+export const unreleasedEntries = (md) => sectionEntries(md, /^## Unreleased\s*$/)
+
+/** The entries of a release's own "## X.Y.Z (...)" section (e.g. written on a release/X.Y hotfix branch). */
+export function changelogSection(md, version) {
+  const v = String(version ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return sectionEntries(md, new RegExp(`^## ${v}(?:\\s|$)`))
 }
 
 /**

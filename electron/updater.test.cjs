@@ -463,3 +463,32 @@ test('ownChannel.get() reflects an external edit to the channel file without res
   files.set('/c', '\uFEFFedge\r\n');
   assert.equal(await own.get(), 'edge');
 });
+
+test('hotfix desktop builds: edge skips release/X.Y builds, beta and stable take them via pointer', async () => {
+  const { isHotfixRelease, pickRelease } = require('./updater.cjs');
+  const api = 'https://api.github.com/repos/o/r';
+  const masterRel = rel('desktop-v0.4.200', { body: 'Built from master.' });
+  const hotfixRel = rel('desktop-v0.4.215', { body: 'Branch: release/0.4\n<!-- release-branch: release/0.4 -->' });
+  assert.equal(isHotfixRelease(masterRel), false);
+  assert.equal(isHotfixRelease(hotfixRel), true);
+
+  const src = releaseSource({
+    fetch: fakeGitHub({
+      [`${api}/releases?per_page=30`]: [hotfixRel, masterRel],
+      [`${api}/releases/tags/desktop-beta`]: { body: '<!-- desktop: desktop-v0.4.215 -->' },
+      [`${api}/releases/tags/desktop-stable`]: { body: '<!-- desktop: desktop-v0.4.215 -->' },
+      [`${api}/releases/tags/desktop-v0.4.215`]: hotfixRel,
+    }).fetch,
+    repo: 'o/r',
+  });
+
+  // Edge never sees the release/0.4 hotfix build even when its build number is higher.
+  const edgeList = await src('edge');
+  assert.deepEqual(edgeList.map((r) => r.tag_name), ['desktop-v0.4.200']);
+  assert.equal(pickRelease(edgeList, '0.4.200', 'o/r'), null);
+
+  // Beta and stable resolve the hotfix build through their channel pointers.
+  assert.deepEqual((await src('beta')).map((r) => r.tag_name), ['desktop-v0.4.215']);
+  assert.deepEqual((await src('stable')).map((r) => r.tag_name), ['desktop-v0.4.215']);
+  assert.equal(pickRelease(await src('stable'), '0.4.200', 'o/r').version, '0.4.215');
+});

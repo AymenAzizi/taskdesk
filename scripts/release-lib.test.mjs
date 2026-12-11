@@ -244,3 +244,25 @@ test('release metadata records each opt-in and keeps the previous phone builds r
   assert.equal(line, 'iPhone build: 2163. Android: 0.4.0 (223). Desktop app: desktop-v0.3.90.')
   assert.deepEqual(phoneBuildsFromNotes(line), channelPhones)
 })
+
+test('hotfix release branches: parseReleaseBranch, versionGap and changelogSection', async () => {
+  const { betaVersion, changelogSection, parseReleaseBranch, versionGap } = await import('./release-lib.mjs')
+  assert.deepEqual(parseReleaseBranch('release/0.4'), { major: 0, minor: 4, prefix: '0.4' })
+  assert.deepEqual(parseReleaseBranch('release/1.12'), { major: 1, minor: 12, prefix: '1.12' })
+  for (const bad of ['master', 'release/0.4.1', 'release/foo', 'release/01.2', '']) assert.equal(parseReleaseBranch(bad), null)
+
+  const tags = ['v0.4.0', 'v0.5.0-beta.1', 'v0.5.0-beta.2']
+  // Patch 0.4.1 on release/0.4 is allowed even while master already has 0.5.0 betas.
+  assert.equal(versionGap('0.4.1', tags, { releaseBranch: 'release/0.4' }), null)
+  assert.equal(betaVersion('0.4.1', tags, { releaseBranch: 'release/0.4' }), '0.4.1')
+  // Already-released 0.4.0 tells the maintainer to raise release/0.4 to 0.4.1 (not changelog-v0.4.0 on master).
+  assert.match(versionGap('0.4.0', tags, { releaseBranch: 'release/0.4' }), /raise package\.json.*on release\/0\.4 to 0\.4\.1/)
+  // Wrong minor for the branch is refused.
+  assert.match(versionGap('0.5.0', tags, { releaseBranch: 'release/0.4' }), /does not match release\/0\.4/)
+  // Once 0.5.0 is stable, a 0.4.1 hotfix cannot replace the newer minor stable.
+  assert.match(versionGap('0.4.1', ['v0.4.0', 'v0.5.0'], { releaseBranch: 'release/0.4' }), /not newer than the stable v0\.5\.0/)
+
+  const md = '# Changelog\n\n## Unreleased\n\n## 0.4.1 (2026-12-10)\n\n- Fix crash on mesh sign-in.\n  More detail.\n- Second fix.\n\n## 0.4.0 (2026-12-08)\n\n- Earlier.\n'
+  assert.deepEqual(changelogSection(md, '0.4.1'), ['- Fix crash on mesh sign-in.\n  More detail.', '- Second fix.'])
+  assert.deepEqual(changelogSection(md, '0.4.2'), [])
+})

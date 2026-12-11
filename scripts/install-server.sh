@@ -149,16 +149,20 @@ if [ "$ROOT" != "$APP" ] && git -c safe.directory="$ROOT" -C "$ROOT" rev-parse -
   g() { git -c safe.directory="$ROOT" -c safe.directory="$ROOT/.git" -C "$ROOT" "$@"; }
   DEPLOY_HEAD="$(g rev-parse HEAD)"
   if [ "${DEPLOY_BRANCH:-0}" != 1 ]; then
+    # shellcheck source=scripts/update-channel.sh
+    . "$ROOT/scripts/update-channel.sh"
     TRUNK="$(g symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)"
     [ -n "$TRUNK" ] || TRUNK=master
     why=""
     if [ -n "$(g status --porcelain --untracked-files=no 2>/dev/null)" ]; then
       why="the checkout $ROOT has uncommitted changes"
-    elif [ "${TASKDESK_DEPLOY_TRUNK:-0}" != 1 ] && ! g merge-base --is-ancestor HEAD "refs/remotes/origin/$TRUNK" 2>/dev/null; then
-      why="$(g rev-parse --short HEAD) in $ROOT is not on origin/$TRUNK (an unmerged branch, or fetch first)"
+    elif [ "${TASKDESK_DEPLOY_TRUNK:-0}" != 1 ] \
+      && ! g merge-base --is-ancestor HEAD "refs/remotes/origin/$TRUNK" 2>/dev/null \
+      && ! td_on_release_branch g HEAD; then
+      why="$(g rev-parse --short HEAD) in $ROOT is not on origin/$TRUNK or origin/release/X.Y (an unmerged branch, or fetch first)"
     elif [ -f "$DEPLOYED_FILE" ]; then
       live="$(cat "$DEPLOYED_FILE")"
-      if g cat-file -e "$live^{commit}" 2>/dev/null && ! g merge-base --is-ancestor "$live" HEAD; then
+      if g cat-file -e "$live^{commit}" 2>/dev/null && ! td_update_is_forward g "$live" HEAD; then
         why="$(g rev-parse --short HEAD) is older than the live $(g rev-parse --short "$live") (pull first)"
       fi
     fi

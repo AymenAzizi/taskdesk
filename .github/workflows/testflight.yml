@@ -15,7 +15,7 @@ name: TestFlight
 # (the beta channel; testFlightInternalTestingOnly stays false so it can) or the App Store (stable).
 on:
   push:
-    branches: [master]
+    branches: [master, 'release/*']
     paths:
       - 'ios/**'
       - 'server/vaultops.cjs'

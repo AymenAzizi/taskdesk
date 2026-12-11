@@ -25,7 +25,7 @@ on:
         default: completed
         required: true
   push:
-    branches: [master]
+    branches: [master, 'release/*']
     paths:
       - 'android/**'
       - 'mesh/**'
@@ -178,7 +178,7 @@ jobs:
           packageName: dev.taskdesk.mobile
           releaseFiles: android/app/build/outputs/bundle/release/app-release.aab
           mappingFile: android/app/build/outputs/mapping/release/mapping.txt
-          track: ${{ inputs.track || 'internal' }}
+          track: ${{ inputs.track || (startsWith(github.ref_name, 'release/') && 'alpha' || 'internal') }}
           status: ${{ inputs.status || 'completed' }}
           releaseName: ${{ env.VERSION_NAME }} (build ${{ env.VERSION_CODE }})
           whatsNewDirectory: ${{ runner.temp }}/whatsnew

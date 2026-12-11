@@ -5,13 +5,22 @@
 // scripts/release-status.mjs and scripts/promote.mjs; the rules themselves are in release-lib.mjs.
 import { execFileSync } from 'node:child_process'
 import {
-  betaVersion, buildTags, ciState, compareVersions, hoursSince, isGreen, newestBeta, newestStable, nextBetaNumber,
+  betaVersion, buildTags, changelogSection, ciState, compareVersions, hoursSince, isGreen, newestBeta, newestStable, nextBetaNumber,
   mobilePlatforms, releasePlatformChoice, phoneBuildsFromNotes,
-  desktopProblem, marketingVersionOf, notesFromCommits, thanksLines, versionGap, versionLabel, parseVersion, pickBuild, nightlyCi, pickNightly, pickStableBeta, releaseTags, retagAfterStable, unreleasedEntries,
+  desktopProblem, marketingVersionOf, notesFromCommits, parseReleaseBranch, thanksLines, versionGap, versionLabel, parseVersion, pickBuild, nightlyCi, pickNightly, pickStableBeta, releaseTags, retagAfterStable, unreleasedEntries,
 } from './release-lib.mjs'
 
 export const REPO = process.env.GITHUB_REPOSITORY || 'taskdeskdev/taskdesk'
 export const BRANCH = process.env.RELEASE_BRANCH || 'master'
+
+/** Validates a branch passed to planBeta/planStable: default BRANCH (master) or a hotfix release/X.Y branch. */
+function resolveBranch(branch) {
+  const ref = String(branch ?? '').trim() || BRANCH
+  if (ref === BRANCH) return { branch: ref, releaseBranch: null }
+  const rb = parseReleaseBranch(ref)
+  if (!rb) throw new Error(`Only ${BRANCH} or a release/X.Y branch may be promoted, not ${ref}.`)
+  return { branch: ref, releaseBranch: rb }
+}
 
 /** `gh api <path>` as JSON; null on 404. With `lines`, a --jq filter whose output lines are JSON values (paginated). */
 export function gh(path, { jq, paginate = false } = {}) {
@@ -57,8 +66,8 @@ export function commitOf(ref) {
 }
 
 /** The newest commits of the branch, newest first. */
-export const branchCommits = (n = 60) =>
-  gh(`repos/${REPO}/commits?sha=${BRANCH}&per_page=${n}`, { jq: '.[] | {sha, date: .commit.committer.date, subject: (.commit.message | split("\n")[0])}' }) ?? []
+export const branchCommits = (n = 60, branch = BRANCH) =>
+  gh(`repos/${REPO}/commits?sha=${encodeURIComponent(branch)}&per_page=${n}`, { jq: '.[] | {sha, date: .commit.committer.date, subject: (.commit.message | split("\n")[0])}' }) ?? []
 
 /** The commits in `head` that are not in `base`, oldest first ({ sha, subject }). Without base: none. */
 export function commitsBetween(base, head) {
@@ -127,13 +136,14 @@ export function androidInfo(a) {
  * The beta candidate: the newest commit of the branch whose checks are green and that holds the newest edge builds
  * (the newest iPhone and Android build tags). Throws when the newest green commit is older than an edge build.
  */
-export function findCandidate(tags, { limit = 60, desktopOnly = false } = {}) {
+export function findCandidate(tags, { limit = 60, desktopOnly = false, branch = BRANCH } = {}) {
   const { ios, android, desktop } = buildTags(tags)
-  const edge = [ios[0], android[0]].filter(Boolean)
+  // On a hotfix release/X.Y branch, edge phone builds live on master and are not ancestors of the release branch.
+  const edge = parseReleaseBranch(branch) ? [] : [ios[0], android[0]].filter(Boolean)
   // A promotion takes the app of its own commit (desktopProblem): with desktopOnly only commits a complete desktop build
   // was made of count.
   const builds = desktopOnly ? new Map(desktop.map((d) => [d.sha, d.name])) : null
-  for (const c of branchCommits(limit)) {
+  for (const c of branchCommits(limit, branch)) {
     if (builds && (!builds.has(c.sha) || !hasMacFiles(builds.get(c.sha)))) continue
     const ci = ciOf(c.sha)
     if (ci === 'red') continue
@@ -257,7 +267,8 @@ function checkPhoneSelection(builds, phones, version) {
 }
 
 /** The plan of a beta promotion (promote.yml): commit, tag, notes and the builds that go to the beta. */
-export async function planBeta({ commit, olderDesktop = false, platforms = 'server,desktop' } = {}) {
+export async function planBeta({ commit, branch, olderDesktop = false, platforms = 'server,desktop' } = {}) {
+  const { branch: ref, releaseBranch: rb } = resolveBranch(branch)
   const tags = allTags()
   const names = tags.map((t) => t.name)
   const warnings = []
@@ -266,18 +277,27 @@ export async function planBeta({ commit, olderDesktop = false, platforms = 'serv
   if (commit) {
     target = commitOf(commit)
     if (!target) throw new Error(`No commit ${commit}.`)
-    if (!contains(target.sha, commitOf(BRANCH).sha)) throw new Error(`${commit} is not on ${BRANCH}.`)
+    const head = commitOf(ref)
+    if (!head) throw new Error(`No branch ${ref}.`)
+    if (!contains(target.sha, head.sha)) throw new Error(`${commit} is not on ${ref}.`)
     target.ci = ciOf(target.sha)
     if (target.ci === 'red') throw new Error(`The checks of ${target.sha.slice(0, 8)} failed.`)
     if (!isGreen(target.ci)) warnings.push(`The checks of ${target.sha.slice(0, 8)} are ${target.ci}.`)
   } else {
-    target = findCandidate(tags, { desktopOnly: true })
-    if (!target) throw new Error(`No commit with green checks and a complete desktop build among the newest on ${BRANCH}.`)
+    target = findCandidate(tags, { desktopOnly: true, branch: ref })
+    if (!target) throw new Error(`No commit with green checks and a complete desktop build among the newest on ${ref}.`)
     if (phones.length && target.olderPhones) warnings.push(`Newer edge phone builds exist: ${target.olderPhones.join(', ')}.`)
   }
-  const last = newestBeta(names)
+  // On a release/X.Y hotfix branch, ignore newer-minor betas from master and pre-stable X.Y.0 betas from master.
+  const scopeNames = rb
+    ? names.filter((n) => { const v = /^v/.test(n) ? parseVersion(n) : null; return v && v.major === rb.major && v.minor === rb.minor })
+    : names
+  const scopeStable = rb ? newestStable(scopeNames) : null
+  const last = rb
+    ? newestBeta(scopeNames.filter((n) => !scopeStable || compareVersions(n, scopeStable.tag) > 0))
+    : newestBeta(scopeNames)
   const lastSha = last ? tags.find((t) => t.name === last.tag).sha : null
-  const previousNotes = releaseNotes(last?.tag)
+  const previousNotes = releaseNotes(last?.tag ?? scopeStable?.tag)
   if (lastSha === target.sha && (!phones.length || releasePlatformChoice(previousNotes) === platforms)) {
     throw new Error(`${target.sha.slice(0, 8)} is already the beta ${last.tag} with this platform selection.`)
   }
@@ -286,22 +306,25 @@ export async function planBeta({ commit, olderDesktop = false, platforms = 'serv
   // already a stable release (the version bump is not merged yet).
   let version
   try {
-    version = betaVersion(pkgVersionAt(target.sha), names)
+    version = betaVersion(pkgVersionAt(target.sha), names, rb ? { releaseBranch: ref } : undefined)
   } catch (e) {
     // Name the open version bump pull request, when there is one (release-status.mjs shows it too).
-    const pr = e.versionGap ? versionBumpState(tags)?.pr : null
+    const pr = !rb && e.versionGap ? versionBumpState(tags)?.pr : null
     if (pr) e.message = `${e.message} Its pull request: #${pr.number} ${pr.url}`
     throw e
   }
   const tag = `v${version}-beta.${nextBetaNumber(names, version)}`
-  const commits = commitsBetween(lastSha ?? newestStableSha(tags, names), target.sha)
+  const baseSha = lastSha ?? newestStableSha(tags, scopeNames) ?? newestStableSha(tags, names)
+  const commits = commitsBetween(baseSha, target.sha)
   const builds = await buildsOn(target.sha, tags, phones)
   checkPhoneSelection(builds, phones, version)
   checkDesktop(builds, target.sha, olderDesktop)
   if (builds.desktop && builds.desktop.sha !== target.sha) warnings.push(`older_desktop: the desktop build ${builds.desktop.tag} is from ${builds.desktop.sha.slice(0, 8)}, before this commit.`)
   return {
     to: 'beta', platforms, channelPhones: channelPhones(builds, previousNotes), sha: target.sha, subject: target.subject, date: target.date, ci: target.ci, version, tag, prerelease: true,
-    since: last?.tag ?? newestStable(names)?.tag ?? null, commits, notes: `${notesFromCommits(commits.map((c) => c.subject))}\n\n${thanksLines(commits.map((c) => c.login))}`, ...builds, warnings,
+    ...(rb ? { branch: ref, hotfix: true } : {}),
+    since: last?.tag ?? newestStable(scopeNames)?.tag ?? newestStable(names)?.tag ?? null,
+    commits, notes: `${notesFromCommits(commits.map((c) => c.subject))}\n\n${thanksLines(commits.map((c) => c.login))}`, ...builds, warnings,
   }
 }
 
@@ -311,24 +334,44 @@ function newestStableSha(tags, names) {
 }
 
 /** The plan of a stable promotion: the newest beta (or the beta on `commit`) becomes vX.Y.Z. */
-export async function planStable({ commit, olderDesktop = false } = {}) {
+export async function planStable({ commit, branch, olderDesktop = false } = {}) {
+  const { branch: ref, releaseBranch: rb } = resolveBranch(branch)
   const tags = allTags()
   const names = tags.map((t) => t.name)
   let beta
   if (commit) {
     const c = commitOf(commit)
     if (!c) throw new Error(`No commit ${commit}.`)
+    if (rb) {
+      const head = commitOf(ref)
+      if (!head) throw new Error(`No branch ${ref}.`)
+      if (!contains(c.sha, head.sha)) throw new Error(`${commit} is not on ${ref}.`)
+    }
     const on = releaseTags(tags.filter((t) => t.sha === c.sha).map((t) => t.name)).filter((t) => t.beta !== null)
     if (!on.length) throw new Error(`${c.sha.slice(0, 8)} was never a beta: promote it to beta first.`)
     beta = on[0]
+    if (rb) {
+      const bv = parseVersion(beta.version)
+      if (bv.major !== rb.major || bv.minor !== rb.minor) throw new Error(`${beta.tag} does not belong to ${ref}.`)
+    }
   } else {
-    // The newest beta that is 72 h old while no regression is open (docs/RELEASING.md, the release train):
-    // with a beta every night, the newest beta is never 72 h old.
+    // The newest beta that is 72 h old (2 h for a hotfix on release/X.Y) while no regression is open
+    // (docs/RELEASING.md, the release train): with a beta every night, the newest beta is never 72 h old.
     const stable = newestStable(names)
-    const betas = releaseTags(names).filter((t) => t.beta !== null && (!stable || compareVersions(t.version, stable.version) > 0))
+    const head = rb ? commitOf(ref) : null
+    if (rb && !head) throw new Error(`No branch ${ref}.`)
+    const betas = releaseTags(names)
+      .filter((t) => {
+        if (t.beta === null) return false
+        if (stable && compareVersions(t.version, stable.version) <= 0) return false
+        if (!rb) return true
+        const v = parseVersion(t.version)
+        if (v.major !== rb.major || v.minor !== rb.minor) return false
+        return contains(tags.find((x) => x.name === t.tag).sha, head.sha)
+      })
       .map((t) => ({ ...t, date: releaseDate(t.tag, tags.find((x) => x.name === t.tag).sha) }))
-    if (!betas.length) throw new Error('There is no beta newer than the stable release: promote to beta first.')
-    const pick = pickStableBeta({ betas, stable, regressions: openIssues('regression') })
+    if (!betas.length) throw new Error(rb ? `There is no beta on ${ref} newer than the stable release: promote it to beta first.` : 'There is no beta newer than the stable release: promote to beta first.')
+    const pick = pickStableBeta({ betas, stable, regressions: openIssues('regression'), minHours: rb ? 2 : 72 })
     if (!pick.beta) throw new Error(`No beta may become stable: ${pick.reason} Name one with commit=<sha> to promote it anyway.`)
     beta = pick.beta
   }
@@ -341,11 +384,17 @@ export async function planStable({ commit, olderDesktop = false } = {}) {
   const stable = newestStable(names)
   if (stable && compareVersions(beta.version, stable.version) <= 0) throw new Error(`${beta.tag} is not newer than the stable ${stable.tag}.`)
   const c = commitOf(sha)
-  const entries = unreleasedEntries(fileAt('CHANGELOG.md', sha) ?? '')
+  const changelogText = fileAt('CHANGELOG.md', sha) ?? ''
+  const entries = unreleasedEntries(changelogText).length ? unreleasedEntries(changelogText) : (rb ? changelogSection(changelogText, beta.version) : [])
   const commits = commitsBetween(newestStableSha(tags, names), sha)
   const warnings = []
   const age = hoursSince(releaseDate(beta.tag, sha))
-  if (age !== null && age < 72) warnings.push(`The beta ${beta.tag} is only ${age} h old (the rule is at least 3 days, unless it is a hotfix).`)
+  const minAge = rb ? 2 : 72
+  if (age !== null && age < minAge) {
+    warnings.push(rb
+      ? `The hotfix beta ${beta.tag} is only ${age} h old (the rule is at least 2 hours on beta).`
+      : `The beta ${beta.tag} is only ${age} h old (the rule is at least 3 days, unless it is a hotfix).`)
+  }
   const betaNotes = releaseNotes(beta.tag)
   const platforms = releasePlatformChoice(betaNotes)
   const phones = mobilePlatforms(platforms)
@@ -362,6 +411,7 @@ export async function planStable({ commit, olderDesktop = false } = {}) {
   if (builds.desktop && builds.desktop.sha !== sha) warnings.push(`older_desktop: the desktop build ${builds.desktop.tag} is from ${builds.desktop.sha.slice(0, 8)}, before this commit.`)
   return {
     to: 'stable', platforms, channelPhones: channelPhones(builds, releaseNotes(stable?.tag)), sha, subject: c?.subject, date: c?.date, version: beta.version, tag, prerelease: false, beta: beta.tag, retag,
+    ...(rb ? { branch: ref, hotfix: true } : {}),
     since: stable?.tag ?? null, commits, changelog: entries,
     notes: `${entries.length ? entries.join('\n') : notesFromCommits(commits.map((x) => x.subject))}\n\n${thanksLines(commits.map((x) => x.login))}`, ...builds, warnings,
   }
@@ -372,7 +422,7 @@ export function planText(p, dryRun) {
   if (p.skip) {
     return [`No beta tonight: ${p.skip}.`, p.since ? `The beta stays ${p.since}.` : ''].filter(Boolean).join('\n')
   }
-  const out = [`${dryRun ? 'Dry run: nothing changes.' : 'Promotion'}${p.nightly ? ' (nightly)' : ''} to ${p.to}: ${p.tag} on ${p.sha.slice(0, 8)} "${p.subject ?? ''}"${p.ci ? ` (checks: ${p.ci})` : ''}`]
+  const out = [`${dryRun ? 'Dry run: nothing changes.' : 'Promotion'}${p.nightly ? ' (nightly)' : p.hotfix ? ` (hotfix from ${p.branch})` : ''} to ${p.to}: ${p.tag} on ${p.sha.slice(0, 8)} "${p.subject ?? ''}"${p.ci ? ` (checks: ${p.ci})` : ''}`]
   if (p.beta) out.push(`From the beta ${p.beta}.`)
   out.push(`Service installs on the ${p.to} channel: tag ${p.tag}${p.prerelease ? ' (GitHub pre-release)' : ' (GitHub release, Latest)'}.`)
   out.push(`Platforms: ${p.platforms}`)
@@ -384,7 +434,11 @@ export function planText(p, dryRun) {
     : 'Desktop app: no build on this commit, skipped.')
   if (p.to === 'stable' && p.ios) out.push('Check first: the selected iPhone build passed Public Beta review.')
   if (p.to === 'stable' && p.android) out.push('Check first: the selected Android build is live on open testing.')
-  if (p.to === 'stable') out.push(`Then a branch with CHANGELOG "Unreleased" → "${p.version}" and package.json, ios/project.yml and android/VERSION → the next minor version, for a pull request. Merge it right after the release with queue:hotfix: until then no beta can be made, and once Apple approves ${p.version} it refuses iPhone uploads of ${p.version}.`)
+  if (p.to === 'stable') {
+    out.push(p.hotfix
+      ? `Then a branch with CHANGELOG "${p.version}" added to ${BRANCH} (leaving ${BRANCH}'s version unchanged), for a pull request.`
+      : `Then a branch with CHANGELOG "Unreleased" → "${p.version}" and package.json, ios/project.yml and android/VERSION → the next minor version, for a pull request. Merge it right after the release with queue:hotfix: until then no beta can be made, and once Apple approves ${p.version} it refuses iPhone uploads of ${p.version}.`)
+  }
   for (const w of p.warnings ?? []) out.push(`Warning: ${w}`)
   out.push('', `Notes (${p.commits.length} commit(s) since ${p.since ?? 'the start'}):`, p.notes)
   return out.join('\n')
