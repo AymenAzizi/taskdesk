@@ -1578,5 +1578,5 @@ export async function filePreviewUrl(taskId: string, file: string): Promise<stri
   }
   const owner = t.owner ? getPerson(t.owner) : undefined;
   const homes = [os.homedir(), ...(owner ? [personHome(owner)] : [])];
-  return previewUrlFor({ id: t.id, owner: t.owner, cwd: t.cwd }, local, homes);
+  return previewUrlFor({ id: t.id, owner: t.owner, cwd: t.cwd, home: owner ? personHome(owner) : os.homedir() }, local, homes);
 }
