@@ -24,10 +24,7 @@ const { inboxThreadNote } = await import('./prompts.ts');
 const sync = await import('./inboxsync.ts');
 const manager = await import('./inboxmanager.ts');
 const { inboxManagerNote } = await import('./prompts.ts');
-const until = async (ok: () => unknown, ms = 3000) => {
-  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 10))) if (ok()) return;
-  assert.fail('timed out');
-};
+import { until } from './testuntil.ts';
 
 const agentCtx = { ...LOCAL_CTX, via: 'agent-task' };
 const api = async (method: 'GET' | 'POST' | 'DELETE', p: string, body?: Record<string, unknown>, ctx = LOCAL_CTX) => {
@@ -180,7 +177,7 @@ test('a new message from someone else: no session of its own; the Inbox manager 
   assert.equal(inbox.findThread(null, t.id)!.researching, undefined);
   // Ann answers: the manager's round takes it; the conversation gets no session.
   t = (await api('POST', '/api/inbox/threads', { source: src.id, ext: 'a1', messages: [{ id: 'm2', from: 'Ann', at: 2, text: 'Price for 12 months?' }] }, agentCtx)).body;
-  await until(() => inbox.findThread(null, t.id)!.researching);
+  await until('thread researching', () => inbox.findThread(null, t.id)!.researching, 3000, { poll: 10 });
   const full = inbox.findThread(null, t.id)!;
   assert.equal(full.task, undefined, 'no session per conversation');
   assert.equal(listTasks().length, tasks, 'no new task: the manager is the one from before');

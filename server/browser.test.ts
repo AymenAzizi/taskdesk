@@ -2,6 +2,7 @@
 // the shared pipe connection, the agent endpoint, the live view, "Send login to server" and a crash restart.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { until as pollUntil } from './testuntil.ts';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -50,14 +51,8 @@ async function start() {
   return mux;
 }
 
-const until = async (fn: () => boolean | Promise<boolean>, ms = 15_000) => {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    if (await fn()) return true;
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  return false;
-};
+const until = (fn: () => boolean | Promise<boolean>, ms = 15_000) =>
+  pollUntil('browser condition', fn, ms, { poll: 100 }).then(() => true, () => false);
 
 test('address bar: http(s) only', () => {
   assert.equal(navUrl('stripe.com'), 'https://stripe.com/');

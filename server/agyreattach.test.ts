@@ -95,11 +95,7 @@ const { recover } = await import('./runner.ts');
 const { unitForTask } = await import('./runas.ts');
 process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const until = async (what: string, ok: () => boolean, ms = 10_000) => {
-  for (const end = Date.now() + ms; Date.now() < end; await wait(50)) if (ok()) return;
-  assert.fail(`timed out: ${what}`);
-};
+import { until } from './testuntil.ts';
 
 test('recover: Antigravity reattach with exit 75 (session gone) falls back to resumeAfterRestart without error', async () => {
   const t = store.createTask({
