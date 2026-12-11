@@ -255,6 +255,25 @@ Releases are verified in five layers so promoting a beta does not depend on one 
 - [ ] Google Play: X.Y.Z to production + open testing in one submission, then hold changes until approved
 ```
 
+### Server upgrade smoke test
+
+Use a disposable Ubuntu 24.04 VM with systemd for the upgrade check in the release checklist. Install the previous stable service in single-user mode, with automatic updates off so the baseline stays pinned during the test. Use no real Taskdesk data or provider credentials.
+
+```sh
+sudo git clone https://github.com/taskdeskdev/taskdesk.git /opt/taskdesk-deploy
+sudo git -C /opt/taskdesk-deploy checkout --detach v0.3.2
+sudo env TASKDESK_AUTO_UPDATE=0 SKIP_DOCKER=1 SKIP_TAILSCALE=1 WITH_DICTATION=0 \
+  /opt/taskdesk-deploy/scripts/install-server.sh
+```
+
+From a separate checkout containing the smoke test, pass the installed tag and the candidate tag or commit. If the candidate has just been published, fetch it into `/opt/taskdesk-deploy` first. For subsequent releases, use the previous stable tag in place of `v0.3.2`.
+
+```sh
+candidate_ref=origin/master # Or use a specific candidate tag or commit.
+sudo node scripts/smoke-server-upgrade.mjs --disposable-vm v0.3.2 "$candidate_ref"
+```
+
+The test seeds a task and done card, a to-do, a Bot, and a free vault with a synthetic password. It checks the records over the running service's API before updating. After `update-server.sh` deploys the candidate, it checks the version and reads the same records again, including decrypting the synthetic password. The command exits nonzero if the update or a verification fails. The records stay on the VM for diagnosis.
 ## The desktop app (Mac, Windows, Linux)
 
 The desktop app for macOS, Windows and Linux is built by CI without a person and moves through the same channels as
