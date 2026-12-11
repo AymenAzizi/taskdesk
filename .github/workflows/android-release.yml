@@ -180,6 +180,8 @@ jobs:
           mappingFile: android/app/build/outputs/mapping/release/mapping.txt
           track: ${{ inputs.track || (startsWith(github.ref_name, 'release/') && 'alpha' || 'internal') }}
           status: ${{ inputs.status || 'completed' }}
+          # Internal track needs no Play review; false fails or risks interfering when a production review is open.
+          changesNotSentForReview: ${{ (inputs.track || (startsWith(github.ref_name, 'release/') && 'alpha' || 'internal')) == 'internal' }}
           releaseName: ${{ env.VERSION_NAME }} (build ${{ env.VERSION_CODE }})
           whatsNewDirectory: ${{ runner.temp }}/whatsnew
       - name: Release app token
