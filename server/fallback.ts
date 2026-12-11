@@ -74,13 +74,18 @@ export type TierModel = { id: string; label?: string; description?: string; isDe
  */
 export function tierModels(kind: Kind, models: TierModel[]): { strong: string; fast: string } {
   if (kind === 'claude') return { strong: 'opus', fast: 'sonnet' };
-  const list = models.filter((m) => m.id && !/previous|legacy|deprecated/i.test(m.description ?? ''));
+  const all = models.filter((m) => m.id && !/previous|legacy|deprecated/i.test(m.description ?? ''));
+  const nonOrch = all.filter((m) => !/orchestrator/i.test(m.id));
+  const list = nonOrch.length ? nonOrch : all;
   const text = (m: TierModel) => `${m.id} ${m.label ?? ''} ${m.description ?? ''}`;
+  const idLabel = (m: TierModel) => `${m.id} ${m.label ?? ''}`;
   const strong =
     list.find((m) => /most capable|strongest|complex/i.test(m.description ?? '')) ??
-    list.find((m) => /\b(pro|ultra|neon|max)\b/i.test(text(m)) && !/flash|\bmini\b|\blite\b|\bfast\b/i.test(`${m.id} ${m.label ?? ''}`));
+    list.find((m) => /\b(pro|ultra|neon|max)\b/i.test(text(m)) && !/flash|\bmini\b|\blite\b|\bfast\b/i.test(idLabel(m)));
   const def = list.find((m) => m.isDefault);
-  const fast = (def && def.id !== strong?.id ? def : undefined) ?? list.find((m) => /flash|\bmini\b|\blite\b/i.test(`${m.id} ${m.label ?? ''}`) && m.id !== strong?.id);
+  const fast =
+    (def && def.id !== strong?.id ? def : undefined) ??
+    list.find((m) => /flash|\bcarbon\b|\bmini\b|\blite\b|\bhydrogen\b/i.test(idLabel(m)) && m.id !== strong?.id);
   return { strong: strong?.id ?? def?.id ?? '', fast: fast?.id ?? def?.id ?? strong?.id ?? '' };
 }
 

@@ -341,6 +341,13 @@ export function traitCalls(s: AcpSession, sessionId: string, traits: Traits | un
   return calls;
 }
 
+/** For short one-shot calls (routing, summaries): set a session's reasoning/thought_level option to its lowest choice. */
+export function lowReasoningCalls(s: AcpSession, sessionId: string, spec?: Pick<AcpAgentSpec, 'fullAccess' | 'fullAccessModes'>): AcpCall[] {
+  const reasoning = reasoningOf(sessionOptions(s, spec));
+  const low = reasoning?.type === 'select' ? reasoning.options.find((o) => /^(minimal|low|none)$/i.test(o.id))?.id : undefined;
+  return reasoning && low ? traitCalls(s, sessionId, { [reasoning.id]: low }, spec) : [];
+}
+
 /** The calls that give the session full access: the agent's own settings, else a full-access mode it lists. */
 export function fullAccessCalls(s: AcpSession, sessionId: string, spec: Pick<AcpAgentSpec, 'fullAccess' | 'fullAccessModes'>): AcpCall[] {
   const calls: AcpCall[] = [];

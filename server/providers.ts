@@ -773,9 +773,19 @@ export async function tierModelsFor(p: Provider, person: string | null | undefin
   const hit = tierCache.get(key);
   if (hit && Date.now() - hit.at < 30 * 60_000) return hit.tiers;
   let list: TierModel[] = [];
-  if (p.kind === 'codex') list = await codexModelList(person, accountOf(p));
-  else if (p.kind === 'antigravity') {
-    list = (await agyCatalog(p, person)).models;
+  if (p.kind === 'codex') {
+    list = await codexModelList(person, accountOf(p)).catch(() => []);
+    if (!list.length && person && wrapperHasSharedFrom()) {
+      const shared = sharedGrantFor(p, person);
+      if (shared) list = await codexModelList(shared.source, accountOf(p)).catch(() => []);
+    }
+  } else if (p.kind === 'antigravity') {
+    let cat = await agyCatalog(p, person);
+    if (!cat.models.length && person && wrapperHasSharedFrom()) {
+      const shared = sharedGrantFor(p, person);
+      if (shared) cat = await agyCatalog(p, shared.source);
+    }
+    list = cat.models.map((m) => (m.id === cat.current ? { ...m, isDefault: true } : m));
   } else list = p.models.filter(Boolean).map((id) => ({ id }));
   const tiers = tierModels(p.kind, list);
   if (list.length) tierCache.set(key, { at: Date.now(), tiers });

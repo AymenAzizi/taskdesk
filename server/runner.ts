@@ -79,7 +79,7 @@ import { busyReason, decide, macRoom, placementDeps, serverNeed, startLoadSample
 import { Codex, type ThreadEvent, type ThreadOptions } from '@openai/codex-sdk';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { Acp, Updates, agyBin, allowPermission, googleModels, bridgeServer, rejectPermission, type AcpChild, type AcpPromptResult } from './antigravity.ts';
-import { agentSpec, antigravityModel, fullAccessCalls, modelCall, readOnlyCalls, resumeWay, sessionModels, traitCalls, withConfig, withInstructions, type AcpAgentSpec, type AcpCall, type AcpSession } from './acpagents.ts';
+import { agentSpec, antigravityModel, fullAccessCalls, lowReasoningCalls, modelCall, readOnlyCalls, resumeWay, sessionModels, traitCalls, withConfig, withInstructions, type AcpAgentSpec, type AcpCall, type AcpSession } from './acpagents.ts';
 import { acpSpawn, remember } from './acpprobe.ts';
 import { type Provider, KINDS, accountOf, agentKeyEnv, codexAccountEnv, agyRun, needsKey, providerStatus, providerModels, tierModelsFor, claudeEnv, claudeSettings, codexBin, codexCli, elsewhereProblem, engineOf, getProvider, listProviders, ownerSession, portableSession, readKey, readKeyFor, readSharedKeyFor, sharedSourceUser } from './providers.ts';
 import { LimitBook, byRoom, quotaText, resetsIn, roomOf, sameKindFirst, signedOutError } from './fallback.ts';
@@ -1407,7 +1407,8 @@ async function runTurn(task0: Task, text: string, mode: Mode, by: UserBy, askId?
       const why = upgradeReason(task.route, { personText: text });
       if (why) await routeUp(task.id, why);
     }
-    task = { ...task, model: getTask(task.id)?.model ?? task.model, route: getTask(task.id)?.route ?? null };
+    const routed = getTask(task.id);
+    if (routed) task = { ...task, provider: routed.provider, model: routed.model, route: routed.route ?? null };
   }
   // An answer to a card a fresh scheduled run put up goes on in that run's session (it knows the card; the task's
   // own session may be long and cold). Read before markAnswered closes the card.
@@ -2964,7 +2965,7 @@ async function agyReattach(task: Task, run: Run, provider: Provider, snap: Relay
 }
 
 /** One question to an ACP agent without tools or a kept session (the orchestrator, summaries): a session of its own. */
-async function acpOneShot(task: Task, prompt: string, flavor: AcpFlavor, signal?: AbortSignal): Promise<string> {
+async function acpOneShot(task: Task, prompt: string, flavor: AcpFlavor, signal?: AbortSignal, opts: { model?: string; small?: boolean } = {}): Promise<string> {
   const child = flavor.process(task, null, `td-judge-${randomUUID().replace(/-/g, '').slice(0, 16)}`);
   let text = '';
   const acp = new Acp(child, (u) => {
@@ -2978,11 +2979,13 @@ async function acpOneShot(task: Task, prompt: string, flavor: AcpFlavor, signal?
     const s = await acp.request<AcpSession & { sessionId: string }>('session/new', { cwd: task.cwd, mcpServers: [] });
     // Read only: a read-only mode when the session has one, and every permission request is rejected (above).
     if (flavor !== AGY) for (const c of readOnlyCalls(s, s.sessionId)) await acp.request(c.method, c.params).catch(() => null);
-    if (task.model) {
-      const migrated = flavor === AGY ? antigravityModel(s, task.model) : null;
-      const c = modelCall(s, s.sessionId, migrated?.model ?? task.model);
+    const want = opts.model ?? task.model;
+    if (want) {
+      const migrated = flavor === AGY ? antigravityModel(s, want) : null;
+      const c = modelCall(s, s.sessionId, migrated?.model ?? want);
       if (c && !('error' in c)) await acp.request(c.method, c.params).catch(() => null);
     }
+    if (opts.small) for (const c of lowReasoningCalls(s, s.sessionId, flavor.spec ?? undefined)) await acp.request(c.method, c.params).catch(() => null);
     const r = await acp.request<AcpPromptResult>('session/prompt', { sessionId: s.sessionId, prompt: [{ type: 'text', text: prompt }] });
     if (flavor === AGY) observeAntigravityTurn(task.owner, r?.usage?.totalTokens);
     await acp.request('session/close', { sessionId: s.sessionId }).catch(() => null);
@@ -3787,15 +3790,17 @@ function nudgedLast(taskId: string): boolean {
 /** One question to the task's provider, no session kept: the orchestrator and the one-line summary use it. */
 async function oneShot(task: Task, o: { system: string; prompt: string; readFiles?: boolean; small?: boolean; maxTurns: number; abort?: AbortController; model?: string }): Promise<string> {
   const p = providerOf(task);
-  if (engineOf(p) === 'antigravity') return acpOneShot(task, `${o.system}\n\n${o.prompt}`, AGY, o.abort?.signal);
+  const fastModel = async () => (o.small && !o.model ? (await tierModelsFor(p, task.owner ?? null).catch(() => ({ fast: '' }))).fast || undefined : undefined);
+  if (engineOf(p) === 'antigravity') return acpOneShot(task, `${o.system}\n\n${o.prompt}`, AGY, o.abort?.signal, { model: o.model ?? (await fastModel()), small: o.small });
   if (engineOf(p) === 'acp') {
     const spec = agentSpec(p.agent);
     if (spec?.oneShot === false) throw new Error(`${spec.label} runs no read-only one-shots.`);
-    if (spec) return acpOneShot(task, `${o.system}\n\n${o.prompt}`, acpFlavor(spec), o.abort?.signal);
+    if (spec) return acpOneShot(task, `${o.system}\n\n${o.prompt}`, acpFlavor(spec), o.abort?.signal, { model: o.model, small: o.small });
   }
-  if (engineOf(p) === 'loop') return loopOneShot(task, p, o);
+  if (engineOf(p) === 'loop') return loopOneShot(o.model ? { ...task, model: o.model } : task, p, o);
   if (engineOf(p) === 'codex') {
-    const thread = codexClient(task, p, {}, `td-judge-${randomUUID().replace(/-/g, '').slice(0, 16)}`).client.startThread({ model: task.model || undefined, workingDirectory: task.cwd, skipGitRepoCheck: true, sandboxMode: 'read-only', approvalPolicy: 'never' });
+    const model = (o.model ?? (await fastModel()) ?? task.model) || undefined;
+    const thread = codexClient(task, p, {}, `td-judge-${randomUUID().replace(/-/g, '').slice(0, 16)}`).client.startThread({ model, workingDirectory: task.cwd, skipGitRepoCheck: true, sandboxMode: 'read-only', approvalPolicy: 'never' });
     const r = await thread.run(`${o.system}\n\n${o.prompt}`, { signal: o.abort?.signal });
     return r.finalResponse;
   }
@@ -3934,13 +3939,13 @@ async function routeStart(taskId: string, first = '') {
   const calls = routeCalls(mode);
   // A slow status check (Antigravity can take seconds) never holds the first turn long: then it stays where it started.
   const where = orElse(pickSubscription(t, null), 20_000, null);
-  let p: { model: 'opus' | 'sonnet'; reason: string };
-  if (!calls) p = { model: 'opus', reason: 'Quality mode runs every task on the strong model.' };
-  else {
+  const startProvider = getProvider(t.provider);
+  const startReady = startProvider.kind !== 'claude' || (isServer() ? claudeReadyFor(t.owner ?? null) : claudeConfigured(null));
+  const askOn = async (target: Task) => {
     let text = '';
     let late = false;
     try {
-      const ask = () => askSmall(routeSystemFor(mode), routePrompt(t), t).catch(() => '');
+      const ask = () => askSmall(routeSystemFor(mode), routePrompt(t), target).catch(() => '');
       const answers = await within(Promise.all(Array.from({ length: calls }, ask)), ROUTE_TIMEOUT_MS);
       const got = answers.filter(Boolean);
       // One answer alone counts as it is.
@@ -3948,9 +3953,28 @@ async function routeStart(taskId: string, first = '') {
     } catch (e) {
       late = (e as Error).message === 'timeout';
     }
+    return { text, late };
+  };
+  let to: Provider;
+  let p: { model: 'opus' | 'sonnet'; reason: string };
+  if (!calls) {
+    to = (await where) ?? startProvider;
+    p = { model: 'opus', reason: 'Quality mode runs every task on the strong model.' };
+  } else if (!startReady) {
+    // Placeholder provider (e.g. Claude when all accounts are limited) cannot answer: wait for the picked subscription
+    // and ask it directly instead of failing on the placeholder.
+    to = (await where) ?? startProvider;
+    const { text, late } = to.id === startProvider.id ? { text: '', late: false } : await askOn({ ...t, provider: to.id === 'claude' ? undefined : to.id, model: '' });
+    p = late ? { model: 'opus', reason: 'The router did not answer in time, so the task runs on the strong model.' } : text ? parsePickIn(mode, text) : { model: 'opus', reason: 'The router gave no answer, so the task runs on the strong model.' };
+  } else {
+    let { text, late } = await askOn(t);
+    to = (await where) ?? startProvider;
+    // If the placeholder provider gave no answer and pickSubscription chose another ready subscription, ask that one.
+    if (!text && !late && to.id !== startProvider.id) {
+      ({ text, late } = await askOn({ ...t, provider: to.id === 'claude' ? undefined : to.id, model: '' }));
+    }
     p = late ? { model: 'opus', reason: 'The router did not answer in time, so the task runs on the strong model.' } : text ? parsePickIn(mode, text) : { model: 'opus', reason: 'The router gave no answer, so the task runs on the strong model.' };
   }
-  const to = (await where) ?? getProvider(t.provider);
   const tiers = await tierModelsFor(to, t.owner ?? null).catch(() => ({ strong: '', fast: '' }));
   const model = p.model === 'opus' ? tiers.strong : tiers.fast;
   const now = getTask(taskId);
@@ -3991,7 +4015,7 @@ async function routeTurnDone(taskId: string) {
   const now = getTask(taskId);
   if (!now?.route || now.route.pick !== 'sonnet') return;
   if (r.up) await routeUp(taskId, `early check: ${r.reason}`);
-  else if (text) logRoute({ task: taskId, owner: now.owner ?? null, event: 'early-keep', model: 'sonnet', mode: routeModeOf(getSettings().routeMode), reason: 'early check kept the fast model', title: now.title });
+  else if (text) logRoute({ task: taskId, owner: now.owner ?? null, event: 'early-keep', model: 'sonnet', provider: now.provider || 'claude', mode: routeModeOf(getSettings().routeMode), reason: 'early check kept the fast model', title: now.title });
 }
 
 /** Counts turn errors in a row on a routed Sonnet task; two in a row move it up to Opus (the retry runs there). */
@@ -5519,11 +5543,11 @@ export async function askSmall(system: string, prompt: string, task?: Task, opts
   // provider for new tasks (Codex, OpenRouter, …) as a throwaway task in the home folder; none ready: no answer (the
   // callers have a rule for that), instead of a Claude Code that fails.
   if (!fromServer && !isMultiplayer() && !claudeConfigured(null)) {
-    const use = task ? null : smallAskProvider(null);
+    const use = smallAskProvider(null);
     if (!use) return '';
     const p = getProvider(use.provider);
     const now = Date.now();
-    const scratch = { id: `small-${randomUUID().slice(0, 8)}`, title: '', prompt, cwd: os.homedir(), createdAt: now, updatedAt: now, provider: p.id, model: use.model ?? p.models.find(Boolean) ?? '' } as unknown as Task;
+    const scratch = { ...(task ?? {}), id: task?.id ?? `small-${randomUUID().slice(0, 8)}`, title: task?.title ?? '', prompt, cwd: task?.cwd ?? os.homedir(), createdAt: task?.createdAt ?? now, updatedAt: now, provider: p.id, model: use.model ?? p.models.find(Boolean) ?? '' } as unknown as Task;
     return other(scratch);
   }
   const p = getProvider('claude');
