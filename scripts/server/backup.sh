@@ -162,11 +162,7 @@ install_copy "$HERE/taskdesk-backup" /usr/local/sbin/taskdesk-backup 0750
 ok "taskdesk-backup, $ETC/backup-excludes"
 
 step "Timer"
-TIME=03:15
-if [ -r "$ENVF" ]; then
-  t="$(sed -n 's/^BACKUP_TIME=//p' "$ENVF" | tail -1 | tr -d '"')"
-  [[ $t =~ ^[0-2][0-9]:[0-5][0-9]$ ]] && TIME="$t"
-fi
+TIME="$(backup_time "$ENVF")"
 u=0
 install_copy "$ROOT/deploy/taskdesk-backup.service" /etc/systemd/system/taskdesk-backup.service
 changed && u=1
