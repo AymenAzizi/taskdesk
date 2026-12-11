@@ -600,7 +600,13 @@ export function moveItems(person: string, from: unknown, ids: unknown, to: unkno
     src.items = src.items.filter((it) => !movedIds.has(it.id));
     if (movedSrc.size > 0) src.movedSources = [...movedSrc].slice(-10_000);
     write(person, src);
-    publishIndex(person, src);
+    // Both vaults are already durably updated: a derived site-logins index write failure must not abort the move
+    // or trigger caller rollback (which would delete a newly created destination vault after src lost the items).
+    try {
+      publishIndex(person, src);
+    } catch (e) {
+      console.error(`[passwords] ${person}: could not refresh source vault index after move: ${String(e)}`);
+    }
   }
   return { moved: movedIds.size, missing };
 }

@@ -201,7 +201,7 @@ export function register(router: Router) {
           try {
             r = moveItems(p, body.slug, body.ids, toSlug);
           } catch (err) {
-            if (created) deleteVault(p, created.slug);
+            if (created && itemsOf(p, created.slug).length === 0) deleteVault(p, created.slug);
             throw err;
           }
           changed(p);

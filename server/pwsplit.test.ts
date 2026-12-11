@@ -163,3 +163,39 @@ test('POST /api/passwords/import suggests sensitive items; move-many validates b
   assert.equal(reimpBody.suggestions, undefined);
   assert.deepEqual(pw.itemsOf(P, free.slug).map((i) => i.title), ['GitHub']);
 });
+
+test('move-many with newVault never deletes the destination vault after source items were removed if publishIndex(src) fails', async () => {
+  const src = pw.createVault(P, { name: 'Free With Index Fault', level: 'free' });
+  const bank = pw.putItem(P, src.slug, {
+    title: 'Primary Bank',
+    urls: ['https://bank.example'],
+    username: 'alice',
+    password: ['bank', 'secret', 'pw'].join('-'),
+  });
+
+  // Simulate an I/O failure writing the derived site-logins index (site-logins.json.tmp) AFTER both vaults are written:
+  // `newVault.level === 'never'` skips site-logins during createVault and publishIndex(dst), so write(dst) and write(src)
+  // both succeed before publishIndex(src) throws EISDIR.
+  const indexTmp = path.join(dir, 'site-logins.json.tmp');
+  fs.mkdirSync(indexTmp);
+  let res: { status: number; body: unknown };
+  try {
+    res = await callApi(asPerson, 'POST', '/api/passwords/move-many', {
+      slug: src.slug,
+      ids: [bank.id],
+      newVault: { name: 'Protected Bank Vault', level: 'never' },
+    });
+  } finally {
+    fs.rmSync(indexTmp, { recursive: true, force: true });
+  }
+
+  // The moved bank login must NEVER be lost from both vaults.
+  const dstVault = pw.storedVaults(P).find((v) => v.name === 'Protected Bank Vault');
+  const stillInSrc = pw.itemsOf(P, src.slug).some((i) => i.title === 'Primary Bank');
+  const inDst = dstVault ? pw.itemsOf(P, dstVault.slug).some((i) => i.title === 'Primary Bank') : false;
+
+  assert.ok(stillInSrc || inDst, 'moved credential must exist in either source or destination vault, never destroyed from both');
+  assert.equal(res.status, 200, 'move-many must succeed once both vaults are durably written even if derived index publish fails');
+  assert.equal(inDst, true, 'moved credential must be preserved in the new destination vault');
+  assert.equal(stillInSrc, false, 'moved credential was removed from source vault');
+});
