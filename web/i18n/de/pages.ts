@@ -358,6 +358,8 @@ export const DE_PAGES: Record<string, string> = {
   'list price · everyone': 'Listenpreis · alle',
   'list price · your tasks': 'Listenpreis · deine Aufgaben',
   'model calls': 'Modellaufrufe',
+  'Antigravity tokens': 'Antigravity-Tokens',
+  'Antigravity reports token totals per turn. Its model-call count and cost are unavailable.': 'Antigravity meldet die Tokenanzahl pro Durchgang. Die Anzahl der Modellaufrufe und deren Kosten sind nicht verfügbar.',
   'next subscription': 'nächstes Abo',
   'not checked yet': 'noch nicht geprüft',
   'not ready': 'nicht bereit',

@@ -16,7 +16,7 @@ import { can, capsOf, foreignSession, unsupported, type Engine } from './engines
 import { execFileSync } from 'node:child_process';
 import { query, tool, createSdkMcpServer, forkSession, getSessionMessages, type McpServerConfig, type Options, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
-import { loadRows, observeUsage, recordCodexUsage, type UsageKind } from './usagelog.ts';
+import { loadRows, observeAntigravityTurn, observeUsage, recordCodexUsage, type UsageKind } from './usagelog.ts';
 import { codexUsageRows, type CodexUsageRow } from '../kit/lib/codexusage.mjs';
 import { botChatNote, botTitle, botNote, budgetLine, familyOf, spentOf, statsOf, weekStart } from './bots.ts';
 import { nonBotScheduleNote } from './straycron.ts';
@@ -78,7 +78,7 @@ import { MAC_PLACE, macCwd, macPlace, macSpawner, prepareMacFolder, sendUploadsT
 import { busyReason, decide, macRoom, placementDeps, serverNeed, startLoadSampler, waitText, type Decision as PlaceDecision } from './placement.ts';
 import { Codex, type ThreadEvent, type ThreadOptions } from '@openai/codex-sdk';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { Acp, Updates, agyBin, allowPermission, googleModels, bridgeServer, rejectPermission, type AcpChild } from './antigravity.ts';
+import { Acp, Updates, agyBin, allowPermission, googleModels, bridgeServer, rejectPermission, type AcpChild, type AcpPromptResult } from './antigravity.ts';
 import { agentSpec, antigravityModel, fullAccessCalls, modelCall, readOnlyCalls, resumeWay, sessionModels, traitCalls, withConfig, withInstructions, type AcpAgentSpec, type AcpCall, type AcpSession } from './acpagents.ts';
 import { acpSpawn, remember } from './acpprobe.ts';
 import { type Provider, KINDS, accountOf, agentKeyEnv, codexAccountEnv, agyRun, needsKey, providerStatus, providerModels, tierModelsFor, claudeEnv, claudeSettings, codexBin, codexCli, elsewhereProblem, engineOf, getProvider, listProviders, ownerSession, portableSession, readKey, readKeyFor, readSharedKeyFor, sharedSourceUser } from './providers.ts';
@@ -2734,7 +2734,7 @@ const ACP_TURN_SIGNED_OUT = /authentication required|sign in|not signed in|log i
  * The part of an ACP turn from its prompt on, also for a reattach: waits for the prompt's answer, maps errors, and
  * ends the process and its unit. A detach (the service stops) leaves the prompt open: this never returns then.
  */
-async function acpTurnEnd(task: Task, run: Run, provider: Provider, flavor: AcpFlavor, t: { child: () => AcpProc; acp: () => Acp; updates: Updates; sessionId: () => string | null; compactBefore?: number }, body: () => Promise<{ stopReason?: string }>) {
+async function acpTurnEnd(task: Task, run: Run, provider: Provider, flavor: AcpFlavor, t: { child: () => AcpProc; acp: () => Acp; updates: Updates; sessionId: () => string | null; compactBefore?: number }, body: () => Promise<AcpPromptResult>) {
   const stop = () => {
     const sessionId = t.sessionId();
     if (sessionId) t.acp().notify('session/cancel', { sessionId });
@@ -2747,6 +2747,7 @@ async function acpTurnEnd(task: Task, run: Run, provider: Provider, flavor: AcpF
   run.abort.signal.addEventListener('abort', stop, { once: true });
   try {
     const r = await body();
+    if (flavor === AGY && !run.parked) observeAntigravityTurn(task.owner, r?.usage?.totalTokens);
     t.updates.flush();
     run.outcome.lastText = t.updates.last;
     if (r.stopReason === 'cancelled' || run.abort.signal.aborted) run.outcome.aborted = true;
@@ -2909,7 +2910,7 @@ async function acpTurn(task: Task, run: Run, provider: Provider, message: string
     // What this session offers for its model: the picker shows it next time (acpprobe.ts).
     if (spec) remember(spec, sess, task.model ?? '', task.owner);
     if (run.abort.signal.aborted) throw new Error('stopped');
-    const prompt = acp.request<{ stopReason?: string }>('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: message }] });
+    const prompt = acp.request<AcpPromptResult>('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: message }] });
     promptId = acp.lastId;
     return prompt;
   });
@@ -2954,7 +2955,7 @@ async function agyReattach(task: Task, run: Run, provider: Provider, snap: Relay
     const updates = acpUpdates(task, names.length ? names : eng.servers.filter((n) => n !== 'taskdesk'), toolEvents);
     updates.restore(eng.text);
     const acp = acpClient(child, updates, AGY.name);
-    const prompt = acp.adopt<{ stopReason?: string }>(eng.promptId, eng.nextId);
+    const prompt = acp.adopt<AcpPromptResult>(eng.promptId, eng.nextId);
     run.engine = { snap: () => ({ ...eng, nextId: acp.lastId, text: updates.held }) };
     await acpTurnEnd(task, run, provider, AGY, { child: () => child, acp: () => acp, updates, sessionId: () => eng.sessionId, compactBefore: eng.compactBefore }, () => prompt);
   } finally {
@@ -2982,7 +2983,8 @@ async function acpOneShot(task: Task, prompt: string, flavor: AcpFlavor, signal?
       const c = modelCall(s, s.sessionId, migrated?.model ?? task.model);
       if (c && !('error' in c)) await acp.request(c.method, c.params).catch(() => null);
     }
-    await acp.request('session/prompt', { sessionId: s.sessionId, prompt: [{ type: 'text', text: prompt }] });
+    const r = await acp.request<AcpPromptResult>('session/prompt', { sessionId: s.sessionId, prompt: [{ type: 'text', text: prompt }] });
+    if (flavor === AGY) observeAntigravityTurn(task.owner, r?.usage?.totalTokens);
     await acp.request('session/close', { sessionId: s.sessionId }).catch(() => null);
     return text.trim();
   } finally {

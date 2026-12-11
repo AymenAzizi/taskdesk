@@ -16,7 +16,7 @@ import { isAdmin } from '../authz.ts';
 import { getPerson, isMultiplayer, listPeople } from '../people.ts';
 import { readKeyFor } from '../providers.ts';
 import { userName } from '../settings.ts';
-import { categoryFor, classifyMissing, loadRows, summarize, titleOf, unsortedTasks } from '../usagelog.ts';
+import { categoryFor, classifyMissing, loadLedgerRows, summarize, titleOf, unsortedTasks } from '../usagelog.ts';
 
 const KEY = 'OPENROUTER_API_KEY';
 
@@ -97,7 +97,15 @@ export function register(router: Router) {
     const now = new Date();
     const span = !month ? days : Number(month[1]) === now.getUTCFullYear() && Number(month[2]) === now.getUTCMonth() + 1 ? now.getUTCDate() : new Date(Date.UTC(Number(month[1]), Number(month[2]), 0)).getUTCDate();
     const all = isAdmin(ctx);
-    const rows = loadRows(from, to).filter((r) => all || (!!ctx.person && r.p === ctx.person));
+    const ledger = loadLedgerRows(from, to).filter((r) => all || (!!ctx.person && r.p === ctx.person));
+    const rows = ledger.filter((r) => 'm' in r);
+    const antigravity = { turns: 0, tokens: 0 };
+    for (const r of ledger) {
+      if ('antigravityTokens' in r) {
+        antigravity.turns++;
+        antigravity.tokens += r.antigravityTokens;
+      }
+    }
     void classifyMissing(unsortedTasks(rows), classifierKey(ctx.person));
     const summary = summarize(rows, {
       from,
@@ -117,6 +125,7 @@ export function register(router: Router) {
     const perDay = subs / span;
     return json(res, 200, {
       ...summary,
+      antigravity,
       days: span,
       total: { ...summary.total, perUse: summary.total.paid, subscriptions: subs, paid: summary.total.paid + subs },
       daily: summary.daily.map((d) => ({ ...d, paid: d.paid + perDay })),

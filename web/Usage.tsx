@@ -321,6 +321,12 @@ export function UsagePage({ onOpenTask }: { onOpenTask?: (id: string) => void })
               <b>{s.total.calls.toLocaleString(loc())}</b>
               <span className="muted">{tr("model calls")}</span>
             </Card>
+            {!!s.antigravity?.turns && (
+              <Card size="sm" data-tip={tr("Antigravity reports token totals per turn. Its model-call count and cost are unavailable.")}>
+                <b>{s.antigravity.tokens.toLocaleString(loc())}</b>
+                <span className="muted">{tr("Antigravity tokens")}</span>
+              </Card>
+            )}
             {s.change && s.change.afterHours >= 6 && (
               <Card size="sm" data-tip={tr("Compaction at 400k, cache-stable workflow runs and the Opus/Sonnet router went live on 3 Dec.")}>
                 <b>

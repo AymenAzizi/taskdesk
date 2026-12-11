@@ -45,6 +45,21 @@ test('a reattached Codex workflow only adds missing responses, on the day each r
   assert.equal(u.paidPerUse({ m: first.model, v: 'codex' }), false);
 });
 
+test('Antigravity prompt totals keep the owner and stay out of per-call usage', () => {
+  const from = Date.now() - 60_000;
+  u.observeAntigravityTurn('bob', 120);
+  u.observeAntigravityTurn('bob', 120);
+  u.observeAntigravityTurn('alice', 23);
+  for (const invalid of [undefined, '120', -1, 0, 1.5, Infinity]) u.observeAntigravityTurn('bob', invalid);
+
+  const readTurns = () => u.loadLedgerRows(from)
+    .filter((r) => 'antigravityTokens' in r)
+    .map((r) => [r.p, r.antigravityTokens]);
+  assert.deepEqual(readTurns(), [['bob', 120], ['bob', 120], ['alice', 23]]);
+  assert.deepEqual(readTurns(), [['bob', 120], ['bob', 120], ['alice', 23]], 'reading again does not add another turn');
+  assert.equal(u.loadRows(from).length, 2, 'only the two model calls recorded above');
+});
+
 test('list-price cost: Opus 5.5 cache read + write + output; a model no list names costs nothing', () => {
   const r = { m: 'claude-opus-5-5', i: 0, o: 1e6, cr: 1e6, cw: 1e6, c1: 0 };
   assert.equal(Math.round(u.costOf(r) * 100) / 100, 20 + 0.2 + 5);

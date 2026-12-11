@@ -59,6 +59,10 @@ export type UsageRow = {
   metered?: true;
 };
 
+/** ACP reports total tokens for a prompt turn, which can contain several model calls. */
+type AntigravityTurn = { t: number; p?: string; antigravityTokens: number };
+type LedgerRow = UsageRow | AntigravityTurn;
+
 export const usageDir = () => path.join(DATA_DIR, 'usage');
 const dayOf = (t: number) => new Date(t).toISOString().slice(0, 10);
 
@@ -120,8 +124,8 @@ export function family(m: string): string {
 
 // ---- recording ----
 
-type Pending = { row: UsageRow; seen: number };
-const pending = new Map<string, Pending>();
+type Pending = { row: LedgerRow; seen: number };
+const pending = new Map<string | symbol, Pending>();
 let timer: NodeJS.Timeout | null = null;
 
 /** `provider`: the provider's kind (providers.ts); a Claude account ('claude' or none) is not written. */
@@ -160,8 +164,17 @@ export function observeUsage(ctx: UsageCtx, m: unknown): void {
 
 function recordUsageRow(key: string, row: UsageRow): void {
   const old = pending.get(key);
-  if (old && old.row.o > row.o) old.seen = Date.now();
-  else pending.set(key, { row: old ? { ...row, t: old.row.t } : row, seen: Date.now() });
+  if (old && 'o' in old.row && old.row.o > row.o) old.seen = Date.now();
+  else queueRow(key, old ? { ...row, t: old.row.t } : row);
+}
+
+export function observeAntigravityTurn(person: string | undefined, tokens: unknown): void {
+  if (typeof tokens !== 'number' || !Number.isSafeInteger(tokens) || tokens <= 0) return;
+  queueRow(Symbol(), { t: Date.now(), ...(person ? { p: person } : {}), antigravityTokens: tokens });
+}
+
+function queueRow(key: string | symbol, row: LedgerRow): void {
+  pending.set(key, { row, seen: Date.now() });
   timer ??= setInterval(() => flushUsage(false), 10_000);
   timer.unref?.();
 }
@@ -205,15 +218,16 @@ export function flushUsage(all = true): void {
 
 // ---- reading ----
 
-const fileCache = new Map<string, { mtime: number; size: number; rows: UsageRow[] }>();
+const fileCache = new Map<string, { mtime: number; size: number; rows: LedgerRow[] }>();
 
-export function parseRows(text: string): UsageRow[] {
-  const rows: UsageRow[] = [];
+function parseRows(text: string): LedgerRow[] {
+  const rows: LedgerRow[] = [];
   for (const line of text.split('\n')) {
     if (!line) continue;
     try {
-      const r = JSON.parse(line) as UsageRow;
-      if (typeof r.t === 'number' && typeof r.m === 'string') rows.push(r);
+      const r = JSON.parse(line) as LedgerRow;
+      if (typeof r?.t !== 'number') continue;
+      if ('m' in r ? typeof r.m === 'string' : Number.isSafeInteger(r.antigravityTokens) && r.antigravityTokens > 0) rows.push(r);
     } catch {
       /* a torn last line */
     }
@@ -223,12 +237,20 @@ export function parseRows(text: string): UsageRow[] {
 
 /** The rows from `from` (ms) to now. */
 export function loadRows(from: number, to = Date.now()): UsageRow[] {
+  return loadLedgerRows(from, to).filter((r) => 'm' in r);
+}
+
+export function loadLedgerRows(from: number, to = Date.now()): LedgerRow[] {
   flushUsage(true);
-  return storedRows(from, to);
+  return storedLedgerRows(from, to);
 }
 
 function storedRows(from: number, to: number): UsageRow[] {
-  const rows: UsageRow[] = [];
+  return storedLedgerRows(from, to).filter((r) => 'm' in r);
+}
+
+function storedLedgerRows(from: number, to: number): LedgerRow[] {
+  const rows: LedgerRow[] = [];
   for (let d = Date.parse(dayOf(from)); d <= to; d += 86_400_000) {
     const file = path.join(usageDir(), `${dayOf(d)}.jsonl`);
     let st: fs.Stats;

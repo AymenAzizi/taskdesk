@@ -1128,6 +1128,7 @@ export type UsageSummary = {
   /** `paid`: what was really paid in the days shown, `perUse` (calls paid per use) + `subscriptions` (the accounts' monthly
    *  fees, spread over the days); `cost`: the list price of all calls. */
   total: { cost: number; paid: number; perUse: number; subscriptions: number; calls: number; tokens: number };
+  antigravity?: { turns: number; tokens: number };
   /** The Claude accounts: their plan (`api`: Anthropic said so; `manual`: picked by hand, maybe out of date), its list
    *  price a month (null: unknown) and the part in the days shown. */
   fees: { id: string; vendor?: UsageVendor; label: string; owner?: string; plan: string | null; planName: string | null; source: 'api' | 'manual' | null; setAt?: number; setBy?: string; monthly: number | null; inPeriod: number }[];
