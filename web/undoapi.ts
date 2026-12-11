@@ -275,6 +275,8 @@ export const NO_STEP = [
   "deviceSeen",
   // The app reports the person's time zone on start (App.tsx): no click of the person's.
   "setTimeZone",
+  // Learned dictionary words from edits to dictated text (web/dictlearn.ts): automatic background learning, removable in Settings › Voice › Dictionary.
+  "speechLearn",
 ];
 
 /** Wraps every listed call of the api so that it records its step at the click (dropped again when the call fails). */

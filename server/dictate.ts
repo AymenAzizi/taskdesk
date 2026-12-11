@@ -16,6 +16,7 @@ import { mainCleanupModel, providerCleanup } from './speech/llm.ts';
 import { DEFAULT_CLEANUP_PROMPT, allWords, languagesOf, speechPrefs, spokenLanguage, type SpeechPrefs } from './speech/prefs.ts';
 import { download, ensureSilero, installedPath, isReady, sileroPath } from './speech/store.ts';
 import { makeSpeechTextCorrector, removeSpeechFillerWords } from './speech/words.ts';
+import { AMBIGUOUS_MARKS, applySnippets, spokenMarks } from './dictformat.ts';
 
 const MODELS = path.join(os.homedir(), '.taskdesk', 'models');
 const MODEL = path.join(MODELS, 'ggml-large-v3-turbo-q5_0.bin');
@@ -449,14 +450,15 @@ export function localLanguage(m: SpeechModel, lang: string, p: Pick<SpeechPrefs,
   return mine.find((l) => m.languages.includes(l)) ?? effectiveLanguage(m, lang);
 }
 
-/** The text fixes every engine gets: hallucinated silence out, the person's words in their spelling, filler words out. */
+/** The text fixes every engine gets: hallucinated silence out, the person's words in their spelling, filler words out,
+ *  unambiguous spoken punctuation ("neuer Absatz", "Fragezeichen", …). */
 export function finishText(raw: string, p: SpeechPrefs, language: string): string {
   let text = raw.replace(/\s+/g, ' ').trim();
   if (HALLUCINATIONS.test(text)) return '';
   const all = allWords(p);
   text = makeSpeechTextCorrector(all.map((w) => w.term), all)(text);
   if (p.removeFillers) text = removeSpeechFillerWords(text, language === 'auto' ? (guessLanguage(text) ?? undefined) : language);
-  return text;
+  return spokenMarks(text);
 }
 
 /** whisper.cpp here or the cloud keys of before (Automatic without a downloaded model). */
@@ -656,6 +658,7 @@ export function needsCleanup(text: string): boolean {
     /\b(äh+m?|öhm|ähem|hm+|uh+|uhm|erm|ehm)\b|\bum,|^\s*(also|so|okay|ok)\b,?\s+(äh|ähm|ich|wir|du|i|we|you|so)\b/i.test(text) ||
     /\b(ich meine|nein,? (ich meine|eher|lieber|doch|warte)|besser gesagt|oder besser|korrektur|sorry|i mean|actually|scratch that|no wait)\b/i.test(text) ||
     /\b(erstens|zweitens|drittens|firstly|secondly|thirdly|first of all)\b/i.test(text) ||
+    AMBIGUOUS_MARKS.test(text) ||
     /\b(\p{L}+)\s+\1\b/iu.test(text)
   );
 }
@@ -743,10 +746,11 @@ export function boxDraftOf(before: unknown, after: unknown): BoxDraft | null {
 }
 
 export async function cleanup(raw: string, person?: string | null, draft?: BoxDraft | null): Promise<string> {
-  const text = raw.trim();
   const p = speechPrefs(person);
-  if (!p.cleanup.on) return text;
-  if (text.split(/\s+/).length < 4) return text; // a few words: nothing to clean, no wait
+  const done = (t: string) => (p.snippets.length ? applySnippets(t, p.snippets).text : t);
+  const text = spokenMarks(raw.trim());
+  if (!p.cleanup.on) return done(text);
+  if (text.split(/\s+/).length < 4) return done(text); // a few words: nothing to clean, no wait
   const names = [...p.words.map((w) => w.term), VOCAB].join(', ');
   // The person's pick, else a cheap model of their main provider (Haiku on Claude); the older automatic path (the
   // local Qwen on a Mac, OpenAI with the server's key) only when the main provider has no quick call or it failed.
@@ -755,18 +759,18 @@ export async function cleanup(raw: string, person?: string | null, draft?: BoxDr
     // On a shared server a Claude clean-up runs on the server's shared login (no task, no account of the person's own):
     // there it only ever cleans up, with the default instructions and a dictation's length, so it is no free model call.
     const shared = isMultiplayer() && listProviders().find((x) => x.id === choice.provider)?.kind === 'claude';
-    if (shared && text.length > SHARED_CLEANUP_MAX) return text;
+    if (shared && text.length > SHARED_CLEANUP_MAX) return done(text);
     const system = `${(!shared && p.cleanup.prompt) || DEFAULT_CLEANUP_PROMPT}\n\nThe transcript is inside <transcript> tags. Reply with the cleaned text only.\nNames and terms the speaker uses: ${names}`;
     try {
       const out = await providerCleanup(choice, system, text, person, boxContext(draft));
-      if (out.trim()) return keepCleaned(text, out);
+      if (out.trim()) return done(keepCleaned(text, out));
     } catch (e) {
       if (p.cleanup.model) throw e;
       console.error(`[dictate] clean-up on ${choice.provider}/${choice.model}: ${(e as Error).message}`);
     }
   }
   touchIdle();
-  if (!needsCleanup(text) && !p.cleanup.prompt) return text; // nothing a clean-up would fix: no wait
+  if (!needsCleanup(text) && !p.cleanup.prompt) return done(text); // nothing a clean-up would fix: no wait
   const messages = [
     { role: 'system', content: `${p.cleanup.prompt || CLEANUP_PROMPT}\nNames and terms the speaker uses: ${names}` },
     ...EXAMPLES.flatMap(([q, a]) => [
@@ -782,14 +786,14 @@ export async function cleanup(raw: string, person?: string | null, draft?: BoxDr
     // raw (a good transcript, only unpolished) and the model is warm again for the next.
     if (!(await llmUp())) {
       ensureLlm().catch(() => {});
-      return text;
+      return done(text);
     }
     await ensureLlm();
     out = await chat(`http://127.0.0.1:${LLM_PORT}/v1/chat/completions`, {}, { messages, temperature: 0, max_tokens, cache_prompt: true });
   } else if (CLOUD_KEY()) {
     out = await chat('https://api.openai.com/v1/chat/completions', { authorization: `Bearer ${CLOUD_KEY()}` }, { model: CLOUD_LLM, messages, temperature: 0, max_tokens });
   } else throw new Error('cleanup-not-installed');
-  return keepCleaned(text, out.replace(/<\/?dictation>/g, '').trim());
+  return done(keepCleaned(text, out.replace(/<\/?dictation>/g, '').trim()));
 }
 
 async function chat(url: string, headers: Record<string, string>, body: Record<string, unknown>): Promise<string> {

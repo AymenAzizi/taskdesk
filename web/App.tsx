@@ -138,6 +138,7 @@ import { parseRoute, routeHash, sameRoute, type Route } from "./route.ts";
 import { catalogEntries, hitWhere, searchSettings, settingsRows } from "./settingssearch.ts";
 import { BrowserNotify, WebPushRow, LinkWhere, NameField, Settings, SetGroup, SetRow, SetSwitch, SetTitle, type SettingsId, type SettingsSection } from "./Settings.tsx";
 import { WebhooksPane } from "./Webhooks.tsx";
+import { watchDictationEdits } from "./dictlearn.ts";
 import { MemoryPage } from "./Memory.tsx";
 import { history as undoHistory, isMuted, quote, record, recordCant, undoLast } from "./undo.ts";
 import { SideHide } from "./SideHide.tsx";
@@ -1066,6 +1067,7 @@ export function App() {
     };
     // What happened, for the Mac app: it logs this and copies the text when no box took it.
     const report = (state: string) => ((window as unknown as { __dictation?: string }).__dictation = state);
+    let stopLearn: (() => void) | null = null;
     const done = (l: Live) => {
       if (live === l) live = null;
       for (const [k, v] of byId) if (v === l) byId.delete(k);
@@ -1096,6 +1098,10 @@ export function App() {
       } else if (phase === "final" || phase === "cancel") {
         put(l, phase === "final" ? l.sep + text : "");
         mark(l.el, null);
+        if (phase === "final" && !l.off && l.el && text.trim()) {
+          stopLearn?.();
+          stopLearn = watchDictationEdits(l.el, l.start + l.sep.length, text, (words) => void api.speechLearn(words).catch(() => {}));
+        }
         done(l);
         report(phase === "final" ? (l.off ? "edited" : "inserted") : "cancel");
       }
@@ -1125,7 +1131,10 @@ export function App() {
       setTimeout(wait, 0);
     };
     window.addEventListener("taskdesk:dictation-live", onLive);
-    return () => window.removeEventListener("taskdesk:dictation-live", onLive);
+    return () => {
+      stopLearn?.();
+      window.removeEventListener("taskdesk:dictation-live", onLive);
+    };
   }, [selected, openComposer]);
   const composingRef = useRef(false);
   composingRef.current = composing;

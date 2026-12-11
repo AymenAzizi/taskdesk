@@ -288,6 +288,8 @@ export function VoicePage({ flash, server }: { flash: (text: string) => void; se
       <Microphones />
       <h2 className="speech-section">{tr("Dictionary")}</h2>
       <Dictionary p={p} save={save} />
+      <h2 className="speech-section">{tr("Snippets")}</h2>
+      <Snippets p={p} save={save} />
     </div>
   );
 }
@@ -830,16 +832,19 @@ function Dictionary({ p, save }: { p: SpeechPrefs; save: (patch: Partial<SpeechP
   const [term, setTerm] = useState("");
   const add = () => {
     const t = term.trim();
-    if (!t || p.words.some((w) => w.term.toLowerCase() === t.toLowerCase())) return setTerm("");
+    if (!t) return setTerm("");
+    const existing = p.words.find((w) => w.term.toLowerCase() === t.toLowerCase());
+    if (existing && !existing.learned && existing.term === t) return setTerm("");
     setTerm("");
-    void save({ words: [...p.words, { term: t, aliases: [] }] });
+    const rest = p.words.filter((w) => w.term.toLowerCase() !== t.toLowerCase());
+    void save({ words: [...rest, { term: t, aliases: existing?.aliases ?? [] }] });
   };
   return (
     <SetGroup>
       <div className="speech-dict-head">
         <span className="set-label set-label-2">
           <span>{tr("Your dictionary")}</span>
-          <span className="set-sub">{tr("Names and terms to spell your way.")}</span>
+          <span className="set-sub">{tr("Names and terms to spell your way; words you correct after dictating are added automatically.")}</span>
         </span>
       </div>
       <form
@@ -857,8 +862,9 @@ function Dictionary({ p, save }: { p: SpeechPrefs; save: (patch: Partial<SpeechP
       {p.words.length > 0 && (
         <div className="speech-words">
           {p.words.map((w) => (
-            <span className="speech-word" key={w.term}>
+            <span className="speech-word" key={w.term} data-tip={w.learned ? tr("Learned from a correction") : undefined}>
               {w.term}
+              {w.learned && <span className="speech-word-learned" aria-label={tr("Learned from a correction")}>·</span>}
               <IconButton size="xs" className="speech-word-x" label={tr("Remove {name}", { name: w.term })} onClick={() => void save({ words: p.words.filter((x) => x.term !== w.term) })}>
                 <I.close />
               </IconButton>
@@ -866,6 +872,52 @@ function Dictionary({ p, save }: { p: SpeechPrefs; save: (patch: Partial<SpeechP
           ))}
         </div>
       )}
+    </SetGroup>
+  );
+}
+
+function Snippets({ p, save }: { p: SpeechPrefs; save: (patch: Partial<SpeechPrefs>) => Promise<void> }) {
+  const tr = useT();
+  const [cue, setCue] = useState("");
+  const [text, setText] = useState("");
+  const snippets = p.snippets ?? [];
+  const add = () => {
+    const c = cue.replace(/\s+/g, " ").trim();
+    const t = text.trim();
+    if (c.length < 2 || !t) return;
+    setCue("");
+    setText("");
+    const next = [...snippets.filter((s) => s.cue.toLowerCase() !== c.toLowerCase()), { cue: c, text: t }].sort((a, b) => a.cue.localeCompare(b.cue));
+    void save({ snippets: next });
+  };
+  return (
+    <SetGroup>
+      <div className="speech-dict-head">
+        <span className="set-label set-label-2">
+          <span>{tr("Your snippets")}</span>
+          <span className="set-sub">{tr("Say the cue while dictating and its text goes in instead; a dictation of only the cue becomes the whole text.")}</span>
+        </span>
+      </div>
+      {snippets.map((s) => (
+        <SetRow key={s.cue} label={s.cue} sub={s.text.length > 80 ? `${s.text.slice(0, 80)}…` : s.text}>
+          <IconButton size="xs" className="speech-word-x" label={tr("Remove {name}", { name: s.cue })} onClick={() => void save({ snippets: snippets.filter((x) => x.cue !== s.cue) })}>
+            <I.close />
+          </IconButton>
+        </SetRow>
+      ))}
+      <form
+        className="speech-snippet-add"
+        onSubmit={(e) => {
+          e.preventDefault();
+          add();
+        }}
+      >
+        <Input className="set-input speech-snippet-cue" value={cue} placeholder={tr("Cue, e.g. my calendar link")} aria-label={tr("Cue")} onChange={(e) => setCue(e.target.value)} />
+        <Input className="set-input speech-snippet-text" value={text} placeholder={tr("Text")} aria-label={tr("Text")} onChange={(e) => setText(e.target.value)} />
+        <Button type="submit" size="sm" disabled={cue.trim().length < 2 || !text.trim()}>
+          {tr("Add")}
+        </Button>
+      </form>
     </SetGroup>
   );
 }

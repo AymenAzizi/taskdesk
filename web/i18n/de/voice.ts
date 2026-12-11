@@ -114,4 +114,11 @@ export const DE_VOICE: Record<string, string> = {
   "A key from Google AI Studio (aistudio.google.com) of a personal Google account transcribes free, without a card (work accounts often need billing). Google may use free-tier audio to improve its products; with billing it does not.": "Ein Schlüssel aus Google AI Studio (aistudio.google.com) mit einem privaten Google-Konto transkribiert kostenlos, ohne Karte (Arbeitskonten brauchen oft eine Abrechnung). Google darf Audio der kostenlosen Stufe zur Verbesserung seiner Produkte nutzen; mit Abrechnung nicht.",
   "Speech to text is not set up: Apple Speech on your Mac or iPhone, a cloud key (Gemini is free to start) or a model that fits this computer · Settings › Voice": "Sprache zu Text ist nicht eingerichtet: Apple Speech auf deinem Mac oder iPhone, ein Cloud-Schlüssel (Gemini ist zum Start kostenlos) oder ein Modell, das zu diesem Computer passt · Einstellungen › Voice",
   "Set up speech to text": "Sprache zu Text einrichten",
+  "Names and terms to spell your way; words you correct after dictating are added automatically.": "Namen und Begriffe, die so geschrieben werden, wie du willst; Wörter, die du nach dem Diktieren korrigierst, kommen von selbst dazu.",
+  "Learned from a correction": "Aus einer Korrektur gelernt",
+  "Snippets": "Textbausteine",
+  "Your snippets": "Deine Textbausteine",
+  "Say the cue while dictating and its text goes in instead; a dictation of only the cue becomes the whole text.": "Sag beim Diktieren das Stichwort, dann kommt sein Text an die Stelle; ein Diktat nur aus dem Stichwort wird der ganze Text.",
+  "Cue, e.g. my calendar link": "Stichwort, z. B. mein Kalenderlink",
+  "Cue": "Stichwort",
 };

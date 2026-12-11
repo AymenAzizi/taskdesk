@@ -102,7 +102,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "voice", label: "Apple Speech", words: "apple speech mac on device local siri dictation", find: "Transcribe with" }, // i18n-ignore
   { section: "voice", label: "Test it", words: "test try record transcription check speech microphone" }, // i18n-ignore
   { section: "voice", label: "Languages", words: "language languages english german deutsch spoken dictation detect multilingual" }, // i18n-ignore
-  { section: "voice", label: "Your dictionary", words: "dictionary custom words names vocabulary spelling" }, // i18n-ignore
+  { section: "voice", label: "Your dictionary", words: "dictionary custom words names vocabulary spelling learn corrections" }, // i18n-ignore
+  { section: "voice", label: "Your snippets", words: "snippets text expansion shortcut cue saved text" }, // i18n-ignore
   { section: "behavior", label: "Show Bots", words: "bots agents hide" }, // i18n-ignore
   { section: "behavior", label: "Task names in the app's language", words: "task title name language english german deutsch rename" }, // i18n-ignore
   { section: "behavior", label: "Compact at", words: "context window compaction 400k 1m tokens compact summary" }, // i18n-ignore

@@ -56,6 +56,10 @@ export function SelectItem({ className, children, icon, ...props }: ComponentPro
   );
 }
 
+export function SelectGroup(props: ComponentProps<typeof SelectPrimitive.Group>) {
+  return <SelectPrimitive.Group data-slot="select-group" {...props} />;
+}
+
 export function SelectLabel({ className, ...props }: ComponentProps<typeof SelectPrimitive.Label>) {
   return <SelectPrimitive.Label data-slot="select-label" className={cn("px-2.5 pt-2 pb-1 text-xs text-ink-muted", className)} {...props} />;
 }

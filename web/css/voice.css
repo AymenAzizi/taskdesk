@@ -34,7 +34,11 @@
 .speech-dict-add .set-input { flex: 1; width: auto; }
 .speech-words { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 14px 14px; }
 .speech-word { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px 2px 10px; border-radius: 999px; background: var(--surface-hover); font-size: var(--fs-sm); }
+.speech-word-learned { color: var(--ink-faint); font-weight: 700; margin-left: 2px; }
 .speech-word-x svg { width: 12px; height: 12px; }
+.speech-snippet-add { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 14px 14px; }
+.speech-snippet-cue { flex: 1 1 160px; min-width: 0; width: auto; }
+.speech-snippet-text { flex: 2 1 200px; min-width: 0; width: auto; }
 /* The clean-up's model belongs to the switch above it: no line between, closer together. */
 .speech-page .speech-sub-row > .mrow:first-child { border-top: 0; padding-top: 0; min-height: 0; }
 /* Dropdowns sit at the row's right edge: their list opens to the left, so a list wider than its button never pushes

@@ -417,7 +417,8 @@ async function voice(wav: Blob, draft?: { before: string; after: string }): Prom
 }
 
 /** Settings › Voice (server/routes/speech.ts). */
-export type SpeechWord = { term: string; aliases: string[] };
+export type SpeechWord = { term: string; aliases: string[]; learned?: boolean };
+export type SpeechSnippet = { cue: string; text: string };
 export type SpeechPrefs = {
   engine: 'auto' | 'local' | 'apple' | 'cloud' | 'off';
   model: string | null;
@@ -428,6 +429,7 @@ export type SpeechPrefs = {
   filterSilence: boolean;
   removeFillers: boolean;
   words: SpeechWord[];
+  snippets: SpeechSnippet[];
   cleanup: { on: boolean; model: { provider: string; model: string } | null; prompt: string };
 };
 export type SpeechCloudId = 'openai' | 'openrouter' | 'gemini' | 'xai' | 'elevenlabs' | 'custom';
@@ -545,6 +547,8 @@ const rawApi = {
   speech: () => call<{ installed: boolean; off?: boolean }>('GET', '/api/dictate'),
   speechStatus: () => call<SpeechStatus>('GET', '/api/speech'),
   speechPrefs: (patch: Partial<SpeechPrefs>) => call<{ prefs: SpeechPrefs }>('POST', '/api/speech/prefs', patch),
+  /** Adds words learned when the person corrects dictated text (web/dictlearn.ts). */
+  speechLearn: (words: string[]) => call<{ added: string[]; words: SpeechWord[] }>('POST', '/api/speech/learn', { words }),
   speechMachine: (patch: { acceleration?: 'auto' | 'cpu' | 'gpu'; unload?: number }) => call('POST', '/api/speech/machine', patch),
   speechModel: (id: string, action: 'download' | 'cancel' | 'delete' | 'use') => call('POST', `/api/speech/models/${encodeURIComponent(id)}/${action}`),
   speechKey: (provider: SpeechCloudId, value: string, url?: string) => call<{ hasKey: boolean }>('POST', '/api/speech/key', { provider, value, ...(url ? { url } : {}) }),

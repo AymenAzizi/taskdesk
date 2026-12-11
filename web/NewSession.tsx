@@ -12,6 +12,7 @@ import { stickyTraits } from './modelpicker.ts';
 import { I } from './icons.tsx';
 import { DictationState, useDictation, useVoice, VoiceBar, VoiceError, VoiceLive, VoiceMic, isVoiceKey } from './Voice.tsx';
 import { around, dictate, insertAt, joinSaid, showBox, takeWorking } from './voicetext.ts';
+import { watchDictationEdits } from './dictlearn.ts';
 import type { Recording } from './voice.ts';
 import { folderName, tildify } from './md.tsx';
 import { PlacePicker, placeName, usePlaces } from './Places.tsx';
@@ -295,21 +296,31 @@ export function NewSession({ onCancel, onStart, error: startError, developer = t
   const liveText = [dictation.preview, voice.live].map((s) => s.trim()).filter(Boolean).join(' ');
   const voiceRef = useRef(voice);
   voiceRef.current = voice;
-  useEffect(
-    () =>
-      showBox('new', (said) => {
-        const el = textRef.current;
-        setPrompt((cur) => {
-          const r = insertAt(cur, el && document.activeElement === el ? el.selectionStart : cur.length, said);
-          requestAnimationFrame(() => {
-            const box = textRef.current;
-            if (box && document.activeElement === box) box.setSelectionRange(r.caret, r.caret);
-          });
-          return r.text;
+  useEffect(() => {
+    let stopLearn: (() => void) | null = null;
+    const off = showBox('new', (said) => {
+      const el = textRef.current;
+      const trimmed = said.trim();
+      setPrompt((cur) => {
+        const r = insertAt(cur, el && document.activeElement === el ? el.selectionStart : cur.length, said);
+        const spanStart = r.caret - trimmed.length;
+        requestAnimationFrame(() => {
+          const box = textRef.current;
+          if (!box) return;
+          if (document.activeElement === box) box.setSelectionRange(r.caret, r.caret);
+          if (trimmed && spanStart >= 0 && box.value.slice(spanStart, r.caret) === trimmed) {
+            stopLearn?.();
+            stopLearn = watchDictationEdits(box, spanStart, trimmed, (words) => void api.speechLearn(words).catch(() => {}));
+          }
         });
-      }),
-    [],
-  );
+        return r.text;
+      });
+    });
+    return () => {
+      stopLearn?.();
+      off();
+    };
+  }, []);
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       const v = voiceRef.current;

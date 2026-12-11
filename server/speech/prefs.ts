@@ -14,6 +14,8 @@ export type CloudProvider = 'openai' | 'openrouter' | 'gemini' | 'xai' | 'eleven
 export const CLOUD_PROVIDERS: CloudProvider[] = ['openai', 'openrouter', 'gemini', 'xai', 'elevenlabs', 'custom'];
 export type Cloud = { provider: CloudProvider; model?: string; url?: string };
 export type Cleanup = { on: boolean; model: { provider: string; model: string } | null; prompt: string };
+export type SpeechSnippet = { cue: string; text: string };
+export const MAX_SNIPPETS = 100;
 export type SpeechPrefs = {
   engine: Engine;
   /** The local model (a catalog id) for engine `local`. */
@@ -28,6 +30,8 @@ export type SpeechPrefs = {
   removeFillers: boolean;
   /** Words to say "watch for this one": the spelling wins, aliases are rewritten to it. */
   words: SpeechWord[];
+  /** Snippets: a spoken cue becomes a saved text (server/dictformat.ts `applySnippets`). */
+  snippets: SpeechSnippet[];
   cleanup: Cleanup;
 };
 
@@ -87,9 +91,25 @@ export function prefsOf(v: unknown): SpeechPrefs {
     ? normalizeSpeechWords(
         o.words.flatMap((w) => {
           const x = (w && typeof w === 'object' ? w : {}) as Record<string, unknown>;
-          return typeof x.term === 'string' ? [{ term: x.term, aliases: Array.isArray(x.aliases) ? x.aliases.filter((a): a is string => typeof a === 'string') : [] }] : [];
+          return typeof x.term === 'string'
+            ? [{ term: x.term, aliases: Array.isArray(x.aliases) ? x.aliases.filter((a): a is string => typeof a === 'string') : [], ...(x.learned === true ? { learned: true } : {}) }]
+            : [];
         }),
       ).filter((w) => !builtin.has(w.term.toLowerCase()))
+    : [];
+  const seenCue = new Set<string>();
+  const snippets: SpeechSnippet[] = Array.isArray(o.snippets)
+    ? o.snippets
+        .flatMap((s) => {
+          const x = (s && typeof s === 'object' ? s : {}) as Record<string, unknown>;
+          const cue = typeof x.cue === 'string' ? x.cue.replace(/\s+/g, ' ').trim() : '';
+          const text = typeof x.text === 'string' ? x.text.trim() : '';
+          const key = cue.toLowerCase();
+          if (cue.length < 2 || cue.length > 60 || !text || text.length > 4000 || seenCue.has(key)) return [];
+          seenCue.add(key);
+          return [{ cue, text }];
+        })
+        .slice(0, MAX_SNIPPETS)
     : [];
   const cl = (o.cleanup && typeof o.cleanup === 'object' ? o.cleanup : {}) as Record<string, unknown>;
   const cm = (cl.model && typeof cl.model === 'object' ? cl.model : null) as Record<string, unknown> | null;
@@ -103,6 +123,7 @@ export function prefsOf(v: unknown): SpeechPrefs {
     filterSilence: o.filterSilence !== false,
     removeFillers: o.removeFillers !== false,
     words,
+    snippets,
     cleanup: {
       on: cl.on !== false,
       model: cm && str(cm.provider, 100) ? { provider: str(cm.provider, 100), model: str(cm.model, 200) } : null,
@@ -129,4 +150,38 @@ export function setSpeechPrefs(person: string | null | undefined, patch: Record<
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(next, null, 2), { mode: 0o600 });
   return next;
+}
+
+/** A word or short term worth keeping: 2-40 characters, at most 4 words, no sentence. */
+export function cleanLearnedWord(w: string): string | null {
+  const t = String(w ?? '').replace(/\s+/g, ' ').trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+  if (t.length < 2 || t.length > 40 || t.split(' ').length > 4) return null;
+  return t;
+}
+
+/** Adds words learned from corrections of dictated text (web/dictlearn.ts). Keeps hand-added words as they are and
+ *  drops the oldest learned words first when the dictionary is full. */
+export function learnSpeechWords(person: string | null | undefined, rawWords: string[]): { added: string[]; words: SpeechWord[] } {
+  const cur = speechPrefs(person);
+  const next: SpeechWord[] = [...cur.words];
+  const added: string[] = [];
+  for (const raw of rawWords.slice(0, 20)) {
+    const w = cleanLearnedWord(raw);
+    if (!w || builtin.has(w.toLowerCase())) continue;
+    const i = next.findIndex((x) => x.term.toLowerCase() === w.toLowerCase());
+    if (i >= 0) {
+      if (next[i].term !== w && next[i].learned) next[i] = { ...next[i], term: w };
+      continue;
+    }
+    next.push({ term: w, aliases: [], learned: true });
+    added.push(w);
+  }
+  while (next.length > 100) {
+    const i = next.findIndex((x) => x.learned);
+    if (i < 0) break;
+    next.splice(i, 1);
+  }
+  if (!added.length && next.every((w, i) => cur.words[i]?.term === w.term)) return { added: [], words: cur.words };
+  const saved = setSpeechPrefs(person, { words: next });
+  return { added, words: saved.words };
 }

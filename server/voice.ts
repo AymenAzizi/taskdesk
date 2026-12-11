@@ -7,6 +7,8 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DATA_DIR } from './store.ts';
 import { cleanup, transcribe, type BoxDraft } from './dictate.ts';
+import { applySnippets } from './dictformat.ts';
+import { speechPrefs } from './speech/prefs.ts';
 import { uploadPaths } from './uploadpaths.ts';
 
 const DIR = path.join(DATA_DIR, 'voice');
@@ -209,7 +211,10 @@ let runner: Run = defaultRun;
 async function defaultRun(wav: Buffer, lang: string, person: string | null, signal: AbortSignal, draft?: BoxDraft | null): Promise<string> {
   const raw = await transcribe(wav, lang, { person, voice: true, signal });
   if (!raw) return '';
-  return cleanup(raw, person, draft).catch(() => raw);
+  return cleanup(raw, person, draft).catch(() => {
+    const snips = speechPrefs(person).snippets;
+    return snips.length ? applySnippets(raw, snips).text : raw;
+  });
 }
 
 /** The event's voice field for a result. */

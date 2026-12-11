@@ -222,3 +222,36 @@ test('fitsMachine: large models are not offered on a computer without a GPU', as
   assert.equal(fitsMachine(small, 'cpu'), true);
   assert.equal(fitsMachine(small, undefined), false);
 });
+
+test('prefsOf: snippets and learned words are normalized and deduplicated', async () => {
+  const { prefsOf } = await import('./prefs.ts');
+  const p = prefsOf({
+    words: [
+      { term: 'AcmeCorp', aliases: [], learned: true },
+      { term: 'acmecorp', aliases: [] },
+      { term: 'Taskdesk', aliases: [], learned: true },
+    ],
+    snippets: [
+      { cue: 'my link', text: 'https://example.com' },
+      { cue: 'MY LINK', text: 'https://duplicate.example.com' },
+      { cue: 'x', text: 'too short cue' },
+      { cue: 'empty text', text: '   ' },
+    ],
+  });
+  assert.deepEqual(p.words, [{ term: 'AcmeCorp', aliases: [], learned: true }]);
+  assert.deepEqual(p.snippets, [{ cue: 'my link', text: 'https://example.com' }]);
+});
+
+test('learnSpeechWords: adds cleaned words, skips builtins, keeps hand-added casing', async () => {
+  const { learnSpeechWords, setSpeechPrefs, speechPrefs } = await import('./prefs.ts');
+  setSpeechPrefs(null, { words: [{ term: 'MyBrand', aliases: [] }] });
+  const r1 = learnSpeechWords(null, ['AcmeCorp.', 'mybrand', 'Taskdesk', 'a', 'one two three four five']);
+  assert.deepEqual(r1.added, ['AcmeCorp']);
+  assert.deepEqual(speechPrefs(null).words, [
+    { term: 'MyBrand', aliases: [] },
+    { term: 'AcmeCorp', aliases: [], learned: true },
+  ]);
+  const r2 = learnSpeechWords(null, ['acmecorp']);
+  assert.deepEqual(r2.added, []);
+  assert.equal(speechPrefs(null).words[1]?.term, 'acmecorp');
+});

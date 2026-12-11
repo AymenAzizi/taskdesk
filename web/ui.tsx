@@ -3,7 +3,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { I } from "./icons.tsx";
 import { useT } from "./i18n.ts";
-import { Select as UiSelect, SelectContent, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "./components/ui/select.tsx";
+import { Select as UiSelect, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "./components/ui/select.tsx";
 import { cn } from "./lib/utils.ts";
 
 // The shared parts: one import for every page (docs/design-system.md).
@@ -62,17 +62,31 @@ export function Select({ value, options, onChange, ariaLabel, className = "", di
           </span>
         </SelectTrigger>
         <SelectContent aria-label={ariaLabel}>
-          {options.map((o) =>
-            o.heading ? (
-              <SelectLabel key={o.value} className="select-heading">
-                {o.label}
-              </SelectLabel>
-            ) : (
-              <SelectItem key={o.value} value={enc(o.value)} disabled={o.disabled} icon={signs ? (o.icon ?? null) : false}>
-                {o.label}
-              </SelectItem>
-            ),
-          )}
+          {options.some((o) => o.heading)
+            ? options
+                .reduce<{ heading?: SelectOption; items: SelectOption[] }[]>((groups, o) => {
+                  if (o.heading) groups.push({ heading: o, items: [] });
+                  else {
+                    if (!groups.length) groups.push({ items: [] });
+                    groups[groups.length - 1].items.push(o);
+                  }
+                  return groups;
+                }, [])
+                .map((g, gi) => (
+                  <SelectGroup key={g.heading?.value ?? `g:${gi}`}>
+                    {g.heading && <SelectLabel className="select-heading">{g.heading.label}</SelectLabel>}
+                    {g.items.map((o) => (
+                      <SelectItem key={o.value} value={enc(o.value)} disabled={o.disabled} icon={signs ? (o.icon ?? null) : false}>
+                        {o.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                ))
+            : options.map((o) => (
+                <SelectItem key={o.value} value={enc(o.value)} disabled={o.disabled} icon={signs ? (o.icon ?? null) : false}>
+                  {o.label}
+                </SelectItem>
+              ))}
         </SelectContent>
       </UiSelect>
     </span>
