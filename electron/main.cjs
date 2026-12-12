@@ -2601,7 +2601,7 @@ app.whenReady().then(async () => {
   // Linux: start at sign-in and (AppImage) the menu entry with the taskdesk:// handler; the AppImage updates itself,
   // a .deb/.rpm hears of a new version (updater.setupLinux).
   if (LINUX && process.env.TASKDESK_SMOKE !== '1') {
-    linux.integrate({ kind: LINUX_KIND, env: { APPIMAGE }, icon: path.join(__dirname, '..', 'assets', 'Taskdesk.png'), log: (...a) => console.log('[desktop]', ...a) });
+    linux.integrate({ kind: LINUX_KIND, env: { ...process.env, APPIMAGE }, icon: path.join(__dirname, '..', 'assets', 'Taskdesk.png'), log: (...a) => console.log('[desktop]', ...a) });
     upd = updater.setupLinux({
       app,
       net,
