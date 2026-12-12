@@ -535,6 +535,11 @@ export type InstallItem = { id: 'claude' | 'gh' | 'cua' | 'clt'; title: string; 
 export type InstallStatus = { items: InstallItem[]; running: boolean; progress: number; now: string; log: string; ready: boolean };
 export type SetupChecklist = { platform: 'mac' | 'server'; items: SetupItemView[]; open: number; agentTask: string | null; setupTask?: string | null };
 
+export type SessionEngine = 'claude' | 'codex' | 'antigravity';
+export type OutsideSession = { engine: SessionEngine; id: string; cwd: string | null; title: string; at: number };
+export type SessionSource = { id: string; name: string; computer: boolean; sessions: OutsideSession[]; error?: string };
+export type SessionPick = { from: string; engine: SessionEngine; id: string };
+
 const rawApi = {
   upload,
   voice,
@@ -946,6 +951,9 @@ const rawApi = {
   saveSettings: (body: { name?: string; onboarded?: boolean; keepAwake?: boolean; awakeServer?: boolean; awakeComputerUse?: boolean; onlyMine?: boolean; sameTask?: boolean; quietFyi?: boolean; smartOrder?: boolean; namesInAppLanguage?: boolean; bringToFront?: boolean; routeMode?: RouteMode; bots?: boolean; appsBoxClosed?: boolean; voice?: boolean; useMac?: UseMac; macTasks?: number | null; captchaOnComputer?: boolean; memory?: MemoryMode; language?: Language; fullContext?: boolean; sidebar?: Sidebar; features?: FeatureSettings; fallback?: Partial<Fallback>; doneWindow?: DoneWindow }) => call<Settings>('POST', '/api/settings', body),
   /** Taskdesk memory (server/memory.ts, docs/memory.md): the person's one store every engine shares. */
   memory: () => call<MemoryState>('GET', '/api/memory'),
+  /** "Bring in sessions" (server/sessionimport.ts): the person's sessions from outside Taskdesk, and taking them over. */
+  sessionSources: () => call<{ sources: SessionSource[] }>('GET', '/api/session-import'),
+  importSessions: (picks: SessionPick[]) => call<{ imported: { id: string; taskId: string }[]; failed: { id: string; error: string }[] }>('POST', '/api/session-import', { picks }),
   memoryNote: (name: string) => call<MemoryNote>('GET', `/api/memory/notes/${encodeURIComponent(name)}`),
   memorySearch: (q: string) => call<MemoryHit[]>('GET', `/api/memory/search?q=${encodeURIComponent(q)}`),
   saveMemoryNote: (note: { name?: string; title?: string; type: MemoryType; description: string; body: string; why?: string; project?: string | null; new?: boolean }) => call<{ name: string; created: boolean }>('POST', '/api/memory/notes', note),

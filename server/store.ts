@@ -103,6 +103,9 @@ export type Task = {
   ownerFrom?: { person: string; cwd: string } | null;
   /** Claude Code could not resume the session: the next turn starts a new one with a handover (runner.ts). */
   lostSession?: boolean | null;
+  /** A session the person ran outside Taskdesk and brought in (sessionimport.ts): its engine, its id there and the
+   *  computer it came from. The task resumes it when it is on this machine with that engine, else hands it over. */
+  imported?: { engine: string; id: string; from: string; at: number } | null;
   status: Status;
   busy: boolean;
   pending: Pending;
@@ -213,7 +216,7 @@ export type Task = {
 };
 
 /** What an activity row says happened (its icon). */
-export type Act = 'split' | 'kept' | 'merge' | 'closed' | 'account' | 'provider' | 'place' | 'schedule' | 'unschedule' | 'remind' | 'unremind' | 'reminded' | 'archive' | 'unarchive' | 'reply' | 'stop' | 'resume' | 'rename' | 'access' | 'report' | 'priority' | 'page' | 'widget';
+export type Act = 'split' | 'kept' | 'merge' | 'closed' | 'account' | 'provider' | 'place' | 'schedule' | 'unschedule' | 'remind' | 'unremind' | 'reminded' | 'archive' | 'unarchive' | 'reply' | 'stop' | 'resume' | 'rename' | 'access' | 'report' | 'priority' | 'page' | 'widget' | 'import';
 
 export type CreatedBy = { kind: 'person'; person: string } | { kind: 'agent'; taskId: string } | { kind: 'workflow'; taskId: string };
 
@@ -589,6 +592,31 @@ function newId(): string {
   }
 }
 
+// Every session id a task of this install ever had (sessionimport.ts leaves them out: they are Taskdesk's own, also
+// after the task moved on to a new session). Newest last, at most 20 000.
+const OWN_SESSIONS = path.join(DATA_DIR, 'own-sessions.json');
+let ownSessions: string[] | null = null;
+export function ownSessionIds(): Set<string> {
+  if (!ownSessions) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(OWN_SESSIONS, 'utf8'));
+      ownSessions = Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      ownSessions = [];
+    }
+  }
+  return new Set(ownSessions);
+}
+function rememberOwnSession(id: string) {
+  const known = ownSessionIds();
+  if (known.has(id)) return;
+  ownSessions = [...ownSessions!, id].slice(-20_000);
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(OWN_SESSIONS, JSON.stringify(ownSessions));
+  } catch {}
+}
+
 export function updateTask(id: string, patch: Partial<Task>): Task | undefined {
   const task = getTask(id);
   if (!task) return undefined;
@@ -605,6 +633,7 @@ export function updateTask(id: string, patch: Partial<Task>): Task | undefined {
   if ('pending' in patch && result(patch.pending) && !result(task.pending) && task.remindAt && task.remindAt > now && !('remindAt' in patch)) patch = { ...patch, remindAt: null };
   if (Array.isArray(patch.commands) && patch.commands.length) patch = { ...patch, commands: intern(patch.commands) };
   Object.assign(task, patch, { updatedAt: now });
+  if (typeof patch.sessionId === 'string' && patch.sessionId) rememberOwnSession(patch.sessionId);
   // The agent starts or stops: an open suggestion card no longer (or again) counts for Needs input (waitsOnCard).
   if (('busy' in patch || 'status' in patch) && !('asking' in patch) && task.status !== 'archived') task.asking = waitsOnCard(id, agentWorks(task));
   if (viewOf(task, now) !== viewBefore) task.viewAt = now;

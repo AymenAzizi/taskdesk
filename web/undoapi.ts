@@ -279,6 +279,8 @@ export const NO_STEP = [
   "setTimeZone",
   // Learned dictionary words from edits to dictated text (web/dictlearn.ts): automatic background learning, removable in Settings › Voice › Dictionary.
   "speechLearn",
+  // Bring in sessions (web/ImportSessions.tsx): the new tasks are the result; archive one to take it back.
+  "importSessions",
 ];
 
 /** Wraps every listed call of the api so that it records its step at the click (dropped again when the call fails). */

@@ -84,6 +84,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "general", label: "Private sessions, only on this computer", group: "Windows", words: "private local incognito", only: ["electron", "server"] }, // i18n-ignore
   { section: "general", label: "Help" }, // i18n-ignore
   { section: "general", label: "Keyboard shortcuts", group: "Help", words: "keys hotkeys keybindings shortcuts cheat sheet" }, // i18n-ignore
+  { section: "general", label: "Bring in sessions", group: "Bring in sessions", words: "import sessions claude code codex antigravity take over move history conversations migrate" }, // i18n-ignore
   { section: "general", label: "Welcome tour", group: "Help", words: "onboarding intro tutorial start" }, // i18n-ignore
   // Behavior
   { section: "behavior", label: "Bring Taskdesk to the front when a task needs you", words: "focus raise window popup foreground", only: ["electron"] }, // i18n-ignore

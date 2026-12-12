@@ -92,6 +92,7 @@ import * as meshRoutes from './routes/mesh.ts';
 import * as publishRoutes from './routes/publish.ts';
 import * as memoryRoutes from './routes/memory.ts';
 import * as careRoutes from './routes/care.ts';
+import * as sessionImportRoutes from './routes/sessionimport.ts';
 import * as computerImportRoutes from './routes/computerimport.ts';
 import * as joinHandoverRoutes from './routes/joinhandover.ts';
 import * as devServerRoutes from './routes/devservers.ts';
@@ -132,7 +133,7 @@ if (SOCKET && (await probeSocket(SOCKET)) === 'live') {
 }
 
 const router = new Router();
-for (const m of [publishRoutes, devServerRoutes, tasks, system, speechRoutes, media, accounts, places, settings, mac, connectors, logins, browser, agents, notify, mobilePair, siteLogins, passwordRoutes, todosRoutes, soundRoutes, inboxSendRoutes, inboxRoutes, snippetRoutes, issuesRoutes, whatsappRoutes, channelRoutes, usageRoutes, botRoutes, setupRoutes, updateRoutes, errorRoutes, reportRoutes, meshRoutes, memoryRoutes, careRoutes, computerImportRoutes, joinHandoverRoutes, webhookRoutes]) m.register(router);
+for (const m of [publishRoutes, devServerRoutes, tasks, system, speechRoutes, media, accounts, places, settings, mac, connectors, logins, browser, agents, notify, mobilePair, siteLogins, passwordRoutes, todosRoutes, soundRoutes, inboxSendRoutes, inboxRoutes, snippetRoutes, issuesRoutes, whatsappRoutes, channelRoutes, usageRoutes, botRoutes, setupRoutes, updateRoutes, errorRoutes, reportRoutes, meshRoutes, memoryRoutes, careRoutes, computerImportRoutes, joinHandoverRoutes, webhookRoutes, sessionImportRoutes]) m.register(router);
 
 /** Server-wide changes that are the admin's in multiplayer (in route modules that do not check it themselves). */
 const adminOnly = (method: string, parts: string[]) => parts[1] === 'places' && method !== 'GET';

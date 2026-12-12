@@ -113,6 +113,7 @@ import { NEW_TODO, TODOS_EVENT, YourTodos } from "./Todos.tsx";
 import { DONE_WINDOWS, GROUPINGS, ORDER_FIELDS, WHO } from "./issues.ts";
 import { FolderPick, SideSort } from "./SideSort.tsx";
 import { SessionMenu } from "./SessionMenu.tsx";
+import { ImportSessions } from "./ImportSessions.tsx";
 import { boldRow, isUnread } from "./unread.ts";
 import { DEFAULT_SIDEBAR, NO_FOLDER, addFolder, moveToFolder, sectionize } from "./sidesort.ts";
 import { IssuesPage, TODOS_DISPLAY, TODOS_GROUP, TODOS_ORDER, TODOS_WHO } from "./Issues.tsx";
@@ -4607,6 +4608,13 @@ export function App() {
         run: () => go({ page: "design" }),
       },
       {
+        id: "import-sessions",
+        label: tr("Bring in sessions"),
+        group: "Taskdesk",
+        hint: undefined,
+        run: () => setSettings("general"),
+      },
+      {
         id: "tour",
         label: tr("Welcome tour"),
         group: "Taskdesk",
@@ -5348,6 +5356,9 @@ export function App() {
                 )}
               </SetGroup>
             )}
+            <SetGroup title={tr("Bring in sessions")} note={tr("Your Claude Code, Codex and Antigravity sessions from outside Taskdesk, on {here} and your paired computer. Each one becomes a task with its conversation.", { here: tr(here()) })}>
+              <ImportSessions />
+            </SetGroup>
             <SetGroup title={tr("Help")}>
               <SetRow label={tr("Keyboard shortcuts")}>
                 <Button size="sm" onClick={() => setHelp(true)} tip={tr("Show · ?")} kbd="?">
