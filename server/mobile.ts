@@ -20,6 +20,7 @@ import { can } from './authz.ts';
 import { LOCAL_CTX, type Ctx } from './ctx.ts';
 import { getPerson, isMultiplayer, listPeople, personByLogin } from './people.ts';
 import { PREVIEW_PREFIX, servePreview } from './preview.ts';
+import { AVATAR_PATH, serveAvatar } from './avatars.ts';
 import { isServer } from './mode.ts';
 import { meshConfig } from './mesh.ts';
 import { jsonCached, jsonCachedBy, requestUrl } from './routes/router.ts';
@@ -587,6 +588,11 @@ export function mobileHandler(api: ApiHandler, media: Handler, whois: Whois = ta
         const method = req.method ?? 'GET';
         const parts = url.pathname.split('/').filter(Boolean);
         if (url.pathname === '/media' && method === 'GET') return void media(req, res, url, ctx);
+        // A person's profile picture (avatars.ts): with the phone's bearer token, for the people of a shared server.
+        if (url.pathname.startsWith(AVATAR_PATH) && method === 'GET') {
+          if (!isMultiplayer()) return json(res, 404, { error: 'Not found' });
+          return void serveAvatar(res, url.pathname);
+        }
         // The list (tasklist.ts): slim, gzipped, with an ETag (an unchanged list is a 304 without a body);
         // `?archived=none` without the archive, which comes in pages from /api/tasks/archive.
         const listed = (t: Task) => { const s = slimTask(t); const preview = previewOf(t); return preview ? { ...s, preview } : s; };

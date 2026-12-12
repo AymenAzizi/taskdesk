@@ -14,6 +14,15 @@ enum MediaCache {
         return img
     }
 
+    /// A person's profile picture (`/avatar/<id>?v=…`, server/avatars.ts): the address changes with the picture, so a
+    /// kept one never goes stale.
+    static func avatar(_ path: String, api: API) async -> UIImage? {
+        if let img = images[path] { return img }
+        guard path.hasPrefix("/avatar/"), let r = api.request(path), let data = try? await api.data(r), let img = UIImage(data: data) else { return nil }
+        images[path] = img
+        return img
+    }
+
     /// A player for a video on the Mac or server (the auth headers go with every range request).
     static func asset(_ path: String, api: API) -> AVURLAsset? {
         guard let r = api.mediaRequest(path), let url = r.url else { return nil }

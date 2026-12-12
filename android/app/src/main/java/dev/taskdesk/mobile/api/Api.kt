@@ -63,6 +63,12 @@ class Api(private val pairing: Pairing) {
         Request.Builder().url(base().toHttpUrl().newBuilder().addPathSegment("media").addQueryParameter(query, value).build())
             .authorized().build()
 
+    /** A person's profile picture (`/avatar/<id>?v=…`, server/avatars.ts) with the phone's token. */
+    suspend fun avatarRequest(path: String): Request {
+        require(path.startsWith("/avatar/"))
+        return Request.Builder().url(base() + path).authorized().build()
+    }
+
     /**
      * One file of a task's preview (`/preview/<token>/…`, server/preview.ts), for the WebView's own requests
      * (ui/PreviewScreen.kt): with the bearer token (the server checks that the person may read the task) and on the

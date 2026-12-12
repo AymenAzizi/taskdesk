@@ -210,6 +210,14 @@ describe('phone tokens (mobile.ts)', () => {
       assert.equal(await get('/api/people'), 200);
       assert.equal(await get('/api/people', 'POST'), 404);
       assert.equal(await get('/api/people/ann'), 404);
+      // Profile pictures (avatars.ts): with the phone's token; a person without one answers 404.
+      const { setUpload } = await import('./avatars.ts');
+      setUpload('ann', Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(24, 1)]));
+      const pic = await fetch(`http://127.0.0.1:${port}/avatar/ann?v=1`, { headers: { authorization: `Bearer ${mobileTokenFor('bob')}` } });
+      assert.equal(pic.status, 200);
+      assert.equal(pic.headers.get('content-type'), 'image/png');
+      assert.equal(await get('/avatar/bob'), 404);
+      assert.equal((await fetch(`http://127.0.0.1:${port}/avatar/ann`)).status, 401, 'never without the token');
       // The usage overview reads the accounts; changing them stays off the phone.
       assert.equal(await get('/api/accounts?refresh=1'), 200);
       assert.equal(await get('/api/accounts/x/check', 'POST'), 404);

@@ -259,6 +259,14 @@ final class Store: ObservableObject {
         return people[o] ?? PersonItem(id: o, name: personName(o) ?? o)
     }
 
+    /// Whose badge a task row shows: every owner's while Everyone is picked (Bots have their own glyph), else a
+    /// teammate's task only (as before). The web's rule: App.tsx, the row's `srow-own`.
+    func rowOwner(_ t: TaskItem) -> PersonItem? {
+        guard multiplayer, let o = t.owner else { return nil }
+        if who == .all, t.bot == nil { return people[o] ?? PersonItem(id: o, name: personName(o) ?? o) }
+        return teammate(t)
+    }
+
     /// The task belongs to someone else (multiplayer only).
     func isTeammates(_ t: TaskItem) -> Bool { multiplayer && t.owner != nil && t.owner != me?.person }
 

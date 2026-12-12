@@ -241,21 +241,45 @@ extension Color {
     }
 }
 
-/// Whose task it is, on a shared server: the initial in the person's color, then the name.
+/// Whose task it is, on a shared server: the person's profile picture (else the initial in their color), then the name.
 struct OwnerBadge: View {
     let person: PersonItem
     var showName = true
 
     var body: some View {
         HStack(spacing: 4) {
-            Text(person.initial).font(.system(size: 10, weight: .bold))
-                .frame(width: 16, height: 16)
-                .background(Color(personHex: person.color) ?? Palette.inkMuted, in: Circle())
-                .foregroundStyle(.white)
+            PersonAvatar(person: person, size: 16)
             if showName { Text(person.name).font(.caption.weight(.medium)).foregroundStyle(Palette.inkMuted).lineLimit(1) }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(tr("{name}'s task", ["name": person.name]))
+    }
+}
+
+/// A person's round badge: their profile picture (server/avatars.ts, loaded with the app's own connection and kept for the
+/// app's run), else their initial in their color. A picture that does not load leaves the initial.
+struct PersonAvatar: View {
+    @EnvironmentObject var store: Store
+    let person: PersonItem
+    var size: CGFloat = 16
+    @State private var picture: UIImage?
+
+    var body: some View {
+        ZStack {
+            if let picture {
+                Image(uiImage: picture).resizable().scaledToFill()
+            } else {
+                Text(person.initial).font(.system(size: size * 0.62, weight: .bold)).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(personHex: person.color) ?? Palette.inkMuted)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .task(id: person.avatar) {
+            guard let path = person.avatar, let api = store.api else { picture = nil; return }
+            picture = await MediaCache.avatar(path, api: api)
+        }
     }
 }
 

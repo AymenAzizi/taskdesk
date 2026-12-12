@@ -310,7 +310,7 @@ fun TaskListScreen(
                             val unread = Unread.isUnread(t, pinWho)
                             val seen = if (pick != null || offline || t.status == "archived") null else onSeen
                             SwipeRow(t, if (own) onRowAction else null, Pins.isPinned(t, pinWho), pin, unread, seen) { menu ->
-                                TaskRow(t, v, unread = unread, owner = dev.taskdesk.mobile.PeopleRules.teammate(t, viewer, people), onClick = { onOpen(t.id) }, onLongClick = menu)
+                                TaskRow(t, v, unread = unread, owner = dev.taskdesk.mobile.PeopleRules.rowOwner(t, viewer, people, everyone), onClick = { onOpen(t.id) }, onLongClick = menu)
                             }
                             HorizontalDivider(color = p.line, modifier = Modifier.padding(start = 16.dp))
                         }
@@ -562,15 +562,23 @@ internal fun ago(at: Long, now: Long = System.currentTimeMillis()): String {
     return DateUtils.getRelativeTimeSpanString(at, now, DateUtils.MINUTE_IN_MILLIS).toString()
 }
 
-/** Whose task it is, on a shared server: the initial in the person's color, then the name (the iPhone's OwnerBadge). */
+/** Whose task it is, on a shared server: the person's profile picture (else the initial in their color), then the name
+ *  (the iPhone's OwnerBadge). */
 @Composable
 fun OwnerBadge(person: dev.taskdesk.mobile.api.PersonItem, showName: Boolean = true) {
     val p = LocalPalette.current
     val color = person.color?.takeIf { it.length == 7 && it.startsWith("#") }?.let { runCatching { Color(android.graphics.Color.parseColor(it)) }.getOrNull() } ?: p.inkMuted
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = tr("{name}'s task", "name" to person.name) }) {
-        Box(Modifier.size(16.dp).background(color, CircleShape), contentAlignment = Alignment.Center) {
-            Text(person.initial, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp, lineHeight = 10.sp)
+        Box(Modifier.size(16.dp).clip(CircleShape).background(color, CircleShape), contentAlignment = Alignment.Center) {
+            val media = dev.taskdesk.mobile.ui.LocalMedia.current
+            // A picture that does not load leaves the initial (MediaLoader.avatar, kept per address).
+            val pic by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, person.avatar) {
+                value = person.avatar?.let { media.avatar(it) }
+            }
+            val shown = pic
+            if (shown != null) androidx.compose.foundation.Image(shown, null, Modifier.size(16.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            else Text(person.initial, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp, lineHeight = 10.sp)
         }
         if (showName) Text(person.name, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium, color = p.inkMuted, maxLines = 1)
     }

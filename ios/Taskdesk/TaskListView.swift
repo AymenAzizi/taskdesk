@@ -863,7 +863,7 @@ struct TaskListView: View {
         // The list's selection opens it: in the detail column, or pushed over the list on one page.
         return Group {
             // A link with the task's id as its value: the split view's list selection (a chevron only on one page).
-            NavigationLink(value: t.id) { TaskRow(task: t, owner: store.teammate(t), unread: store.isUnread(t)) }
+            NavigationLink(value: t.id) { TaskRow(task: t, owner: store.rowOwner(t), unread: store.isUnread(t)) }
         }
             .listRowBackground(rowCard(t.id))
             .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 14))
@@ -960,7 +960,7 @@ func tomorrowMorning() -> Double {
 /// now. The folder, the Linear key and the place show in the task itself, not here.
 struct TaskRow: View {
     let task: TaskItem
-    /// A teammate's task on a shared server: whose it is.
+    /// A shared server: whose task it is (every row while Everyone is picked, else a teammate's).
     var owner: PersonItem?
     /// News the person has not seen (web/unread.ts): the title is heavier.
     var unread = false

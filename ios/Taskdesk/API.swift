@@ -579,6 +579,8 @@ struct PersonItem: Codable, Hashable, Identifiable {
     let id: String
     var name: String
     var color: String?
+    /// The address of the person's profile picture (server/avatars.ts), when they have one; else the initial shows.
+    var avatar: String?
     var initial: String { String(name.prefix(1)).uppercased() }
 }
 
