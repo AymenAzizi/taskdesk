@@ -112,3 +112,5 @@
 .voice-live { font-size: var(--fs-md); line-height: 22px; color: var(--ink-faint); padding: 2px 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 132px; overflow-y: auto; cursor: text; }
 .composer.big .voice-live { min-height: 66px; }
 .composer textarea.has-live { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; opacity: 0; pointer-events: none; }
+/* The "Use Gemini" link of the Transcribe with row's recommendation (web/VoiceSettings.tsx). */
+.link-btn.speech-recommend { display: inline; font-size: inherit; color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-soft); text-underline-offset: 3px; }

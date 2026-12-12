@@ -93,7 +93,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "behavior", label: "Shortcut hints", words: "key hints tips keyboard" }, // i18n-ignore
   { section: "behavior", label: "Voice input", words: "mic microphone dictation speech voice messages transcribe fn" }, // i18n-ignore
   { section: "voice", label: "Voice", words: "speech to text transcription dictation whisper parakeet model mic" }, // i18n-ignore
-  { section: "voice", label: "Transcribe with", words: "engine local model apple speech openai openrouter gemini google xai grok elevenlabs custom whisper server cloud off download parakeet canary api key add change check" }, // i18n-ignore
+  { section: "voice", label: "Transcribe with", words: "engine local model apple speech openai openrouter gemini google xai grok elevenlabs custom whisper server cloud off download parakeet canary api key add change check recommended better transcripts paid free" }, // i18n-ignore
   { section: "voice", label: "Free tier", words: "gemini google ai studio free key no card training" }, // i18n-ignore
   { section: "voice", label: "Silence filtering", words: "vad voice activity silero noise hallucination" }, // i18n-ignore
   { section: "voice", label: "Remove filler words", words: "um uh äh filler" }, // i18n-ignore
