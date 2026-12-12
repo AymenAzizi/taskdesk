@@ -1062,7 +1062,7 @@ export const isTakeover = (e: ChatEvent): boolean => e.kind === 'ask' && e.propo
 /** Whether the task waits on a card of the person (Task.asking): a question card always; a suggestion only once its
  *  agent stopped, so a task whose agent still works stays in Working with "Taskdesk suggests" below its chat. */
 export function waitsOnCard(taskId: string, working: boolean): boolean {
-  return askEvents(taskId).some((e) => e.kind === 'ask' && !e.answered && !e.closed && !e.deciding && !isTakeover(e) && (!working || !isSuggestion(e)));
+  return askEvents(taskId).some((e) => e.kind === 'ask' && !e.hidden && !e.answered && !e.closed && !e.deciding && !isTakeover(e) && (!working || !isSuggestion(e)));
 }
 const agentWorks = (t: Task) => t.busy || t.status === 'working';
 
