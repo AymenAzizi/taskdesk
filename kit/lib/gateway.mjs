@@ -9,7 +9,8 @@
 // - HTTP connectors with a key (Linear, GitHub) are passed through with their headers filled in here.
 // - HTTP connectors with an OAuth login are passed through with this server's login (gateway-logins.json, 600).
 //   Only the gateway refreshes those tokens, so no other machine ever holds a refresh token that could go stale.
-// It listens on 127.0.0.1 and the Tailscale address only, never on a public interface. Zero dependencies.
+// It listens on 127.0.0.1 and the Tailscale address only, never on a public interface (on the Taskdesk network the
+// computer reaches it through Taskdesk, server/gatewayroute.ts). Zero dependencies.
 import { spawn } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -18,7 +19,7 @@ import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
 import { Readable } from 'node:stream'
-import { GATEWAY_TOKEN, secretsOf } from './connectors.mjs'
+import { GATEWAY_TOKEN, offForAgents, secretsOf } from './connectors.mjs'
 import { BIN, CONFIG_DIR, NODE, fill, readJson, writeJson } from './util.mjs'
 import { dropGrantFiles, grantDir, grantEnv, grantOf, readCache, readOnlyTool, writeCache } from './protected.mjs'
 import { signinState } from './signin.mjs'
@@ -275,7 +276,10 @@ export async function startLogin(name, { redirect = LOCAL_REDIRECT, f = fetch, n
     })
     if (botCheck(r)) throw new Error(`${name}: the service's bot protection blocks this server's address (${r.status}), so no sign-in from here`)
     const j = await r.json().catch(() => ({}))
-    if (!r.ok || !j.client_id) throw new Error(`${name}: client registration failed (${r.status})`)
+    // Say the service's own reason (Dropbox: only pre-registered partners; Vercel, Intercom, Square: this return
+    // address is not on their list), not just the status.
+    const why = typeof j.error_description === 'string' ? j.error_description.slice(0, 200) : typeof j.error === 'string' ? j.error : ''
+    if (!r.ok || !j.client_id) throw new Error(`${name}: client registration failed (${r.status}${why ? `: ${why}` : ''})`)
     clientId = j.client_id
     clientSecret = j.client_secret
   }
@@ -542,7 +546,7 @@ async function protectedCall(store, name, c, req, res, body, { locals, runComman
   const answer = async m => {
     if (m.id === undefined) return null
     if (!grant) {
-      if (!FREE.has(m.method)) return rpcError(m.id, `${name} is protected: it runs only after its owner approves it on their iPhone (Taskdesk asks when a task calls it).`)
+      if (!FREE.has(m.method)) return rpcError(m.id, `${name} asks you first (level "Asks you"): it runs only after its owner approves it on their phone (Taskdesk asks when a task calls it).`)
       if (m.method === 'ping') return { jsonrpc: '2.0', id: m.id, result: {} }
       if (cache?.[m.method === 'initialize' ? 'init' : 'tools']) {
         if (m.method === 'initialize') return { jsonrpc: '2.0', id: m.id, result: { ...cache.init, protocolVersion: m.params?.protocolVersion ?? cache.init.protocolVersion ?? PROTOCOL } }
@@ -600,10 +604,12 @@ export function serve({ hosts, port = gatewayPort(), single, runCommand = () => 
     // One answer for a wrong key, an unknown person and a wrong path: nothing tells who is on this server.
     const want = store?.secret(TOKEN_NAME)
     if (!sameKey(req.headers.authorization, want)) return send(res, 403, { error: 'forbidden' })
-    if (m[2] === 'connectors') return send(res, 200, { connectors: Object.keys(store.connectors()).sort() })
+    // A connector at "Never for agents" (connectors.mjs offForAgents) is not listed and refuses every call.
+    if (m[2] === 'connectors') return send(res, 200, { connectors: Object.entries(store.connectors()).filter(([, c]) => !offForAgents(c)).map(([n]) => n).sort() })
     const name = m[3]
     const c = store.connectors()[name]
     if (!c) return send(res, 404, rpcError(null, `no connector ${name} on the server`))
+    if (offForAgents(c)) return send(res, 200, rpcError(null, `${name} is turned off for agents (level "Never for agents"). Only the person can change that, in Taskdesk › Connectors.`))
     const chunks = []
     for await (const ch of req) chunks.push(ch)
     const body = Buffer.concat(chunks)
@@ -645,11 +651,20 @@ export function serve({ hosts, port = gatewayPort(), single, runCommand = () => 
   }
 }
 
-/** For the systemd unit: waits for the Tailscale address (tailscaled may come up later), then serves. */
-export async function serveWhenReady({ port = gatewayPort() } = {}) {
-  if (!tailnetAddresses().length) console.error('gateway: waiting up to 5 minutes for a Tailscale address')
-  for (let i = 0; !tailnetAddresses().length && i < 60; i++) await new Promise(r => setTimeout(r, 5000))
-  if (!tailnetAddresses().length) console.error('gateway: no Tailscale address; serving on 127.0.0.1 only')
+/** Whether this machine has Tailscale at all (its command in a system folder). A server only on the Taskdesk network
+ * has none: its people reach the gateway through Taskdesk (server/gatewayroute.ts), on loopback. */
+export function hasTailscale(exists = fs.existsSync) {
+  return ['/usr/bin/tailscale', '/usr/sbin/tailscale', '/usr/local/bin/tailscale'].some(f => exists(f))
+}
+
+/** For the systemd unit: waits for the Tailscale address (tailscaled may come up later), then serves. Without Tailscale
+ * (a server only on the Taskdesk network) at once on loopback. */
+export async function serveWhenReady({ port = gatewayPort(), tailscale = hasTailscale() } = {}) {
+  if (tailscale) {
+    if (!tailnetAddresses().length) console.error('gateway: waiting up to 5 minutes for a Tailscale address')
+    for (let i = 0; !tailnetAddresses().length && i < 60; i++) await new Promise(r => setTimeout(r, 5000))
+    if (!tailnetAddresses().length) console.error('gateway: no Tailscale address; serving on 127.0.0.1 only')
+  }
   const me = ownPerson()
   if (!me) throw new Error(`gateway: no person in ${GATEWAY_FILE} (export-to --user td-<person> writes it)`)
   const g = serve({ port, single: { name: me, dir: CONFIG_DIR } })

@@ -141,8 +141,17 @@ const DE = {
   'A Taskdesk agent wants to run a command on this computer.': 'Ein Taskdesk-Agent möchte auf diesem Computer einen Befehl ausführen.',
   'Task: {title}': 'Aufgabe: {title}',
   unknown: 'unbekannt',
-  'Allow lets this task\'s agent use this computer for the next {hours} hours. "Run on my computer without asking" in Settings › Your computer turns these questions off.':
-    'Mit „Erlauben“ darf der Agent dieser Aufgabe diesen Computer für die nächsten {hours} Stunden nutzen. „Ohne Nachfrage auf meinem Computer ausführen“ unter Einstellungen › Dein Computer schaltet diese Fragen ab.',
+  'A yes counts for this task for {hours} hours.': 'Ein Ja gilt für diese Aufgabe {hours} Stunden lang.',
+  'You started this in Taskdesk.': 'Das hast du in Taskdesk gestartet.',
+  '(1 more line)': '(1 weitere Zeile)',
+  '({n} more lines)': '({n} weitere Zeilen)',
+  'Show the command': 'Befehl zeigen',
+  'The command': 'Der Befehl',
+  Back: 'Zurück',
+  'Taskdesk wants to see what is on this computer for “Import from your computer”: only names and counts, nothing is copied yet.':
+    'Taskdesk möchte für „Von deinem Computer importieren“ nachsehen, was auf diesem Computer ist: nur Namen und Anzahlen, noch wird nichts kopiert.',
+  'Taskdesk wants to copy what you ticked in “Import from your computer” to your server.':
+    'Taskdesk möchte das, was du in „Von deinem Computer importieren“ angehakt hast, auf deinen Server kopieren.',
   'Join the Taskdesk server at {host}?': 'Dem Taskdesk-Server unter {host} beitreten?',
   "This computer joins that server's Taskdesk network, and Taskdesk opens on it instead of {current}.":
     'Dieser Computer tritt dem Taskdesk-Netzwerk dieses Servers bei, und Taskdesk öffnet sich dort statt auf {current}.',
@@ -151,8 +160,8 @@ const DE = {
   'Only join a server you set up yourself, with a code you made in Settings › Taskdesk network or a setup you started.':
     'Tritt nur einem Server bei, den du selbst eingerichtet hast, mit einem Code aus Einstellungen › Taskdesk-Netzwerk oder einer Einrichtung, die du gestartet hast.',
   'Join {host}': '{host} beitreten',
-  'Paste the join link of your Taskdesk server (taskdesk://join?…): the one its setup gave you, or a new one from Settings › Taskdesk network. Taskdesk starts again on it. On a tailnet, the server’s https address works too.':
-    'Füge den Beitrittslink deines Taskdesk-Servers ein (taskdesk://join?…): den aus seiner Einrichtung oder einen neuen aus Einstellungen › Taskdesk-Netzwerk. Taskdesk startet dann neu darauf. In einem Tailnet geht auch die https-Adresse des Servers.',
+  'Paste the join code of your Taskdesk server (taskdesk://join?…): the one its setup gave you, or a new one from Settings › Taskdesk network. Taskdesk starts again on it. On a tailnet, the server’s https address works too.':
+    'Füge den Beitrittscode deines Taskdesk-Servers ein (taskdesk://join?…): den aus seiner Einrichtung oder einen neuen aus Einstellungen › Taskdesk-Netzwerk. Taskdesk startet dann neu darauf. In einem Tailnet geht auch die https-Adresse des Servers.',
   // Install Taskdesk (install.cjs)
   'Install Taskdesk': 'Taskdesk installieren',
   'Taskdesk goes into your Applications folder, starts at login and updates itself.':
@@ -187,8 +196,8 @@ const DE = {
   'The Taskdesk service on this computer is not up yet. This is normal right after you log in or on the first start.':
     'Der Taskdesk-Dienst auf diesem Computer läuft noch nicht. Das ist direkt nach der Anmeldung oder beim ersten Start normal.',
   'Connect to your Taskdesk server': 'Mit deinem Taskdesk-Server verbinden',
-  'Paste the join link your server’s setup gave you (taskdesk://join?…). A new one: Settings › Taskdesk network on a device that is in already, or sudo taskdesk-join on the server. No server yet? Set one up below.':
-    'Füge den Beitrittslink aus der Einrichtung deines Servers ein (taskdesk://join?…). Einen neuen gibt es unter Einstellungen › Taskdesk-Netzwerk auf einem Gerät, das schon drin ist, oder mit sudo taskdesk-join auf dem Server. Noch kein Server? Richte unten einen ein.',
+  'Paste the join code your server’s setup gave you (taskdesk://join?…). A new one: Settings › Taskdesk network on a device that is in already, or sudo taskdesk-join on the server. No server yet? Set one up below.':
+    'Füge den Beitrittscode aus der Einrichtung deines Servers ein (taskdesk://join?…). Einen neuen gibt es unter Einstellungen › Taskdesk-Netzwerk auf einem Gerät, das schon drin ist, oder mit sudo taskdesk-join auf dem Server. Noch kein Server? Richte unten einen ein.',
   'Can’t reach the Taskdesk server': 'Taskdesk-Server nicht erreichbar',
   'Your network is on, but the server does not answer over the Taskdesk network. Your tasks keep running on the server.':
     'Dein Netzwerk ist an, aber der Server antwortet nicht über das Taskdesk-Netzwerk. Deine Aufgaben laufen auf dem Server weiter.',
@@ -201,14 +210,14 @@ const DE = {
     'Dein Netzwerk ist an, aber der Server antwortet nicht. Prüfe, ob Tailscale (oder dein VPN) verbunden ist. Deine Aufgaben laufen auf dem Server weiter.',
   'The Taskdesk server has a problem': 'Der Taskdesk-Server hat ein Problem',
   'It answered with an error. It is probably restarting after an update.': 'Er hat mit einem Fehler geantwortet. Wahrscheinlich startet er nach einem Update neu.',
-  'This takes a few seconds.': 'Das dauert ein paar Sekunden.',
+  'The Taskdesk service on this computer is starting. The first start can take up to a minute.': 'Der Taskdesk-Dienst auf diesem Computer startet. Der erste Start kann bis zu einer Minute dauern.',
   'Taskdesk connects again by itself. Your tasks keep running on the server.': 'Taskdesk verbindet sich von selbst wieder. Deine Aufgaben laufen auf dem Server weiter.',
   'Retry now': 'Jetzt erneut versuchen',
   'Tasks on this Mac don’t need the server.': 'Aufgaben auf diesem Mac brauchen den Server nicht.',
   'Use this Mac': 'Diesen Mac nutzen',
-  'Join link of your Taskdesk server': 'Beitrittslink deines Taskdesk-Servers',
-  'The join link from your server’s setup. On a tailnet, the server’s https address works too.':
-    'Der Beitrittslink aus der Einrichtung deines Servers. In einem Tailnet geht auch die https-Adresse des Servers.',
+  'Join code of your Taskdesk server': 'Beitrittscode deines Taskdesk-Servers',
+  'The join code from your server’s setup. On a tailnet, the server’s https address works too.':
+    'Der Beitrittscode aus der Einrichtung deines Servers. In einem Tailnet geht auch die https-Adresse des Servers.',
   Connect: 'Verbinden',
   'No server yet? One with any cloud provider sets itself up, no SSH needed.': 'Noch kein Server? Einer bei einem beliebigen Cloud-Anbieter richtet sich selbst ein, ganz ohne SSH.',
   'Set up a new server': 'Neuen Server einrichten',
@@ -239,7 +248,10 @@ const DE = {
   'The internet answers, but names do not resolve. Try another network or DNS server.': 'Das Internet antwortet, aber Namen werden nicht aufgelöst. Versuch ein anderes Netzwerk oder einen anderen DNS-Server.',
   'Open a web page in your browser to sign in to this network.': 'Öffne eine Webseite in deinem Browser, um dich bei diesem Netzwerk anzumelden.',
   'Tailscale is off on this computer': 'Tailscale ist auf diesem Computer aus',
-  'The server is on your tailnet. Turn Tailscale on (menu bar) and Taskdesk connects by itself.': 'Der Server ist in deinem Tailnet. Schalte Tailscale ein (Menüleiste), dann verbindet sich Taskdesk von selbst.',
+  'The server is on your tailnet. Turn Tailscale on and Taskdesk connects by itself.': 'Der Server ist in deinem Tailnet. Schalte Tailscale ein, dann verbindet sich Taskdesk von selbst.',
+  'The server does not answer over the Taskdesk network': 'Der Server antwortet nicht über das Taskdesk-Netzwerk',
+  'The app’s network helper runs, but finds no way to the server. The server may be down, or its port 443 blocked from outside.':
+    'Der Netzwerk-Helfer der App läuft, findet aber keinen Weg zum Server. Der Server ist vielleicht aus, oder sein Port 443 ist von außen gesperrt.',
   'The server’s name does not resolve': 'Der Name des Servers wird nicht aufgelöst',
   'Check the server address, or that Tailscale (or your VPN) is connected.': 'Prüfe die Server-Adresse oder ob Tailscale (oder dein VPN) verbunden ist.',
   'The server does not answer': 'Der Server antwortet nicht',
@@ -272,20 +284,23 @@ const DE = {
   Watch: 'Verfolgen',
   'Your join code': 'Dein Beitrittscode',
   'Join now': 'Jetzt beitreten',
-  'It works once, for one device. On your phone: scan it from the website’s setup page, or paste it in the phone app.':
-    'Er funktioniert einmal, für ein Gerät. Auf deinem Handy: scanne ihn auf der Einrichtungsseite der Website oder füge ihn in der Handy-App ein.',
+  'It works once, for one computer. For your phone: after the join, open Settings › Taskdesk network › Add a phone and scan that code.':
+    'Er funktioniert einmal, für einen Computer. Für dein Handy: Öffne nach dem Beitritt Einstellungen › Taskdesk-Netzwerk › Handy hinzufügen und scanne diesen Code.',
   'Reachable from the internet': 'Aus dem Internet erreichbar',
   '443/tcp (network and certificate)': '443/tcp (Netzwerk und Zertifikat)',
   '3478/udp (direct connections)': '3478/udp (direkte Verbindungen)',
   'What the server logged': 'Was der Server protokolliert hat',
+  'Copy for my agent': 'Für meinen Agenten kopieren',
+  'Copy the problem as a prompt for Claude Code or Codex (A)': 'Das Problem als Prompt für Claude Code oder Codex kopieren (A)',
+  'Copied': 'Kopiert',
   'User data for your new server': 'User Data für deinen neuen Server',
   'Paste it into the user data (or “initialization script”, “cloud-init”) field when you create the machine. Most providers take the cloud-config; use the script where only a shell script fits.':
     'Füge sie beim Erstellen der Maschine in das Feld für User Data (oder „Initialisierungsskript“, „cloud-init“) ein. Die meisten Anbieter nehmen die cloud-config; nimm das Skript, wo nur ein Shell-Skript passt.',
   Script: 'Skript',
   'Copy user data': 'User Data kopieren',
   'Watch on another device': 'Auf einem anderen Gerät verfolgen',
-  'The setup page on the website shows the same, with a QR code for the phone app. The token is in the part after #, which no server ever sees.':
-    'Die Einrichtungsseite auf der Website zeigt dasselbe, mit einem QR-Code für die Handy-App. Das Token steht im Teil nach #, den nie ein Server sieht.',
+  'The setup page on the website shows the same. The token is in the part after #, which no server ever sees.':
+    'Die Einrichtungsseite auf der Website zeigt dasselbe. Das Token steht im Teil nach #, den nie ein Server sieht.',
   'Copy the link': 'Link kopieren',
   'Stop watching': 'Nicht mehr verfolgen',
   'Server {where}': 'Server {where}',
@@ -307,7 +322,7 @@ const DE = {
   'Pick a password, or your SSH key if you have one, then create the server. You never need to sign in to it.': 'Wähl ein Passwort oder deinen SSH-Schlüssel, falls du einen hast, und erstell dann den Server. Anmelden musst du dich dort nie.',
   'Its firewall must let in {ports}: {name}’s fix shows here if the check finds them closed.': 'Seine Firewall muss {ports} durchlassen. Findet die Prüfung sie zu, zeigt sich hier der Fix für {name}.',
   'A firewall in front of it must let in {ports} from anywhere.': 'Eine Firewall davor muss {ports} von überall durchlassen.',
-  '443/tcp, 3478/udp and 41642/udp': '443/tcp, 3478/udp und 41642/udp',
+  '443/tcp, 8444/tcp, 3478/udp and 41642/udp': '443/tcp, 8444/tcp, 3478/udp und 41642/udp',
   'Other provider': 'Anderer Anbieter',
   'North America, Europe, Asia and Australia': 'Nordamerika, Europa, Asien und Australien',
   'Data centers worldwide': 'Rechenzentren weltweit',

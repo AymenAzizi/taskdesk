@@ -98,6 +98,7 @@ export const DE_CHAT: Record<string, string> = {
   'new task': 'neue Aufgabe',
   'reminder': 'Erinnerung',
   'Passed': 'Vorbei',
+  'Remind me {when}': 'Erinnere mich {when}',
   'This time has passed: pick another one in Remind me': 'Diese Zeit ist vorbei: wähle eine andere unter „Erinnern“',
   'Hides this task until {when}; then the agent goes on by itself': 'Blendet diese Aufgabe bis {when} aus; dann macht der Agent von selbst weiter',
   'Hides this task until {when}; then it comes back to Needs you': 'Blendet diese Aufgabe bis {when} aus; dann kommt sie zurück zu „Braucht dich“',
@@ -213,7 +214,7 @@ export const DE_CHAT: Record<string, string> = {
   'Hide details': 'Details ausblenden',
   'Details: folder, model, files': 'Details: Ordner, Modell, Dateien',
   'Terminal in the task folder': 'Terminal im Ordner der Aufgabe',
-  'Open in Claude Code': 'In Claude Code öffnen',
+  'Open in {cli}': 'In {cli} öffnen',
   'stops the background run': 'stoppt den Lauf im Hintergrund',
   'More actions': 'Weitere Aktionen',
 
@@ -386,6 +387,7 @@ export const DE_CHAT: Record<string, string> = {
   'Could not transcribe · the agent has the audio': 'Transkription fehlgeschlagen · der Agent hat die Aufnahme',
   'Transcribed': 'Transkribiert',
   'Cancelled · the agent has the audio': 'Abgebrochen · der Agent hat die Aufnahme',
+  'Stopped · not sent to the agent': 'Gestoppt · nicht an den Agenten gesendet',
   'Stop transcribing; the agent gets the audio and the task goes on · ⌃⌥X': 'Transkription stoppen; der Agent bekommt die Aufnahme und die Aufgabe geht weiter · ⌃⌥X',
   'No voice message is being transcribed': 'Keine Sprachnachricht wird gerade transkribiert',
   'Cancel the transcription': 'Transkription abbrechen',
@@ -524,4 +526,7 @@ export const DE_CHAT: Record<string, string> = {
   "The card was answered without running this command": "Die Karte wurde beantwortet, ohne diesen Befehl auszuführen",
   // Offline: the reply box keeps its text, nothing is sent
   "Offline: your reply stays in the box. Send it once Taskdesk is reachable again.": "Offline: Deine Antwort bleibt im Feld. Sende sie, sobald Taskdesk wieder erreichbar ist.",
+  // A chat whose load failed (#1322)
+  "The chat did not load": "Der Chat ließ sich nicht laden",
+  "Try again": "Erneut versuchen",
 };

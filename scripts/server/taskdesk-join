@@ -6,8 +6,8 @@
 #   sudo taskdesk-join alice      # a code for the person alice
 #   taskdesk-join --motd          # (the SSH login message) a fresh code only while that admin has no device yet
 #
-# Paste the code into the desktop app's start page, or scan the QR code with the phone app. Once a device is in, the
-# app's Settings › Taskdesk network makes the next codes.
+# The code is for a computer: paste it into the desktop app's start page. Once a computer is in, its Settings ›
+# Taskdesk network makes the next codes (Add a phone: a QR code for the phone app).
 set -euo pipefail
 MOTD=0
 PERSON=""

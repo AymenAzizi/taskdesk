@@ -71,12 +71,15 @@ fun PairScreen(onPair: (String) -> Boolean, onDemo: () -> Unit, joining: Boolean
     }
     var manual by remember { mutableStateOf(false) }
     var notPairing by remember { mutableStateOf(false) }
+    // The last code seen was a computer's join code (Pairing.isComputerJoin): say how to get a phone code.
+    var computerCode by remember { mutableStateOf(false) }
     var link by remember { mutableStateOf("") }
     var host by remember { mutableStateOf("") }
     var port by remember { mutableStateOf(Pairing.DEFAULT_PORT.toString()) }
     var token by remember { mutableStateOf("") }
     var bad by remember { mutableStateOf(false) }
     var badLink by remember { mutableStateOf(false) }
+    var badLinkComputer by remember { mutableStateOf(false) }
 
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         cam = if (ok) Cam.Granted else Cam.Denied
@@ -104,7 +107,7 @@ fun PairScreen(onPair: (String) -> Boolean, onDemo: () -> Unit, joining: Boolean
     ) {
         Text(tr("Connect to Taskdesk"), style = MaterialTheme.typography.headlineSmall, color = p.ink)
         Text(
-            tr("Scan the QR code your server's setup showed you (the join link). A new one: Settings › Taskdesk network › Add a phone, on a computer that is in already. No Tailscale needed."),
+            tr("Scan the phone code from Settings › Places › Taskdesk network › Add a phone, on a computer that is in already. The join link of your server's setup is for a computer: join with the desktop app there first. No Tailscale needed."),
             color = p.inkMuted,
         )
         Text(
@@ -113,6 +116,7 @@ fun PairScreen(onPair: (String) -> Boolean, onDemo: () -> Unit, joining: Boolean
         )
         if (joining) Text(tr("Joining the Taskdesk network…"), color = p.ink, style = MaterialTheme.typography.titleMedium)
         if (joinError != null) Text(joinError, color = MaterialTheme.colorScheme.error)
+        if (computerCode && cam == Cam.Granted) Text(Pairing.computerCodeHint(), color = MaterialTheme.colorScheme.error)
         val frame = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp))
         when (cam) {
             Cam.Granted -> Box(frame) {
@@ -120,14 +124,16 @@ fun PairScreen(onPair: (String) -> Boolean, onDemo: () -> Unit, joining: Boolean
                     onCode = { code ->
                         if (joining) return@QrScanner
                         if (onPair(code)) {
+                            computerCode = false
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         } else {
                             notPairing = true
+                            computerCode = Pairing.isComputerJoin(code)
                         }
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
-                if (notPairing) {
+                if (notPairing && !computerCode) {
                     Text(
                         tr("Not a Taskdesk connection code"),
                         color = Color.White,
@@ -180,16 +186,19 @@ fun PairScreen(onPair: (String) -> Boolean, onDemo: () -> Unit, joining: Boolean
             ) { Text(tr("Connect")) }
             OutlinedTextField(
                 value = link,
-                onValueChange = { link = it; badLink = false },
+                onValueChange = { link = it; badLink = false; badLinkComputer = false },
                 label = { Text(tr("Or paste the connection link or join code")) },
                 isError = badLink,
-                supportingText = { if (badLink) Text(tr("Not a connection link of a Taskdesk on your tailnet, or a Taskdesk network join code.")) },
+                supportingText = {
+                    if (badLink) Text(if (badLinkComputer) Pairing.computerCodeHint() else tr("Not a connection link of a Taskdesk on your tailnet, or a Taskdesk network join code."))
+                },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
             )
             OutlinedButton(onClick = {
                 val text = link.ifBlank { clip.getText()?.text.orEmpty() }
                 badLink = !onPair(text)
+                badLinkComputer = badLink && Pairing.isComputerJoin(text)
                 if (!badLink) link = ""
             }) { Text(if (link.isBlank()) tr("Paste and connect") else tr("Connect with the link")) }
         }

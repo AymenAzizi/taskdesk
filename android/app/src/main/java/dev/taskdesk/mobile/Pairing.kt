@@ -66,6 +66,26 @@ data class Pairing(val host: String, val port: Int, val token: String, val mesh:
             return Join(Pairing(name, port, token, MeshLink(control.trimEnd('/'), target)), key)
         }
 
+        /**
+         * A computer's join code (a new server's setup, `sudo taskdesk-join`, Add a computer): control, target and key
+         * but no token. The phone cannot join with it (it has no phone-listener token); the pairing screen says to make
+         * a phone code instead (issue #1075).
+         */
+        fun isComputerJoin(link: String): Boolean {
+            val u = runCatching { URI(link.trim()) }.getOrNull() ?: return false
+            if (u.scheme != "taskdesk" || u.host != "join") return false
+            val q = query(u.rawQuery ?: return false)
+            return listOf("control", "target", "key").all { !q[it].isNullOrEmpty() } && q["token"].isNullOrEmpty()
+        }
+
+        /** What the app says to a computer's join code (`isComputerJoin`) instead of "not a connection link". */
+        fun computerCodeHint(): String =
+            tr("This code is for a computer. On a computer that is in already, open Settings › Places › Taskdesk network › Add a phone and scan that code.")
+
+        /** Full error text for a `taskdesk://join` link that could not be used (#1358). */
+        fun joinLinkError(link: String): String =
+            if (isComputerJoin(link)) computerCodeHint() else tr("Not a Taskdesk network join code.")
+
         private fun query(raw: String): Map<String, String> = raw.split('&').mapNotNull {
             val i = it.indexOf('=')
             if (i <= 0) null else it.substring(0, i) to URLDecoder.decode(it.substring(i + 1), "UTF-8")

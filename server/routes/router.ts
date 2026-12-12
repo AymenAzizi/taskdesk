@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 import type { Ctx } from '../ctx.ts';
 import { isServer, publicHosts } from '../mode.ts';
+import { toWire } from '../publictask.ts';
 
 /** One route module's handler: true when it answered the request, false to let the next module try. */
 export type Route = (ctx: Ctx, req: http.IncomingMessage, res: http.ServerResponse, url: URL) => Promise<boolean> | boolean;
@@ -60,7 +61,7 @@ export function meshName(env = process.env): string | null {
  * stays "offline · view only".
  */
 export function originAllowed(origin: string, hosts: string[], mesh: string | null): boolean {
-  if (/^http:\/\/(127\.0\.0\.1|localhost|[a-z0-9.-]+\.localhost)(:\d+)?$/.test(origin)) return true;
+  if (/^http:\/\/(127\.0\.0\.1|localhost|taskdesk\.localhost)(:\d+)?$/.test(origin)) return true;
   const o = origin.toLowerCase();
   if (mesh && (o === `http://${mesh}` || o === `http://${mesh}:80`)) return true;
   const m = /^https:\/\/([a-z0-9.-]+)(:\d+)?$/.exec(o);
@@ -74,7 +75,7 @@ export const DIST = path.join(ROOT, 'dist');
 /** Always true, so a route can `return json(...)` to say it answered. */
 export function json(res: http.ServerResponse, status: number, body: unknown): true {
   res.writeHead(status, { 'content-type': 'application/json' });
-  res.end(JSON.stringify(body));
+  res.end(toWire(body));
   return true;
 }
 
@@ -83,7 +84,7 @@ const gzip = promisify(zlib.gzip);
 /** Like `json`, but gzips a large body when the client accepts it. A long chat is several MB of JSON; over Tailscale
  *  from a server that is the wait before a task opens (about 10x smaller with gzip). */
 export async function jsonGz(req: http.IncomingMessage, res: http.ServerResponse, status: number, body: unknown): Promise<true> {
-  const text = JSON.stringify(body);
+  const text = toWire(body);
   if (text.length < 16 * 1024 || !/\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''))) {
     res.writeHead(status, { 'content-type': 'application/json' });
     res.end(text);
@@ -101,7 +102,7 @@ export async function jsonGz(req: http.IncomingMessage, res: http.ServerResponse
  * browser asking every time (it revalidates with If-None-Match by itself); `private`: never a shared cache.
  */
 export async function jsonCached(req: http.IncomingMessage, res: http.ServerResponse, body: unknown): Promise<true> {
-  return sendCached(req, res, cachedText(JSON.stringify(body)));
+  return sendCached(req, res, cachedText(toWire(body)));
 }
 
 /** A body ready to send: its text, ETag and (made once, when a client first takes gzip) its gzipped bytes. */
@@ -151,7 +152,7 @@ export function jsonCachedBy(req: http.IncomingMessage, res: http.ServerResponse
   let body = bodies.get(key);
   if (!body || body.version !== version || now - body.at > CACHED_BODY_MS) {
     if (bodies.size >= 500) bodies.clear();
-    body = { ...cachedText(JSON.stringify(make())), version, at: now };
+    body = { ...cachedText(toWire(make())), version, at: now };
     bodies.set(key, body);
   }
   return sendCached(req, res, body);

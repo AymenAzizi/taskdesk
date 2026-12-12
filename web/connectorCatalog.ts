@@ -29,7 +29,6 @@ export const CATALOG: CatalogEntry[] = [
   { id: "slack", title: "Slack", about: "Read, search and post messages as you", add: "slack", how: "key", group: "work", popular: true, color: "#4a154b" }, // i18n-ignore
   { id: "zoom", title: "Zoom", about: "Meetings and recordings", add: "io.github.zoom/zoom-meetings", how: "app", group: "work", color: "#0b5cff" }, // i18n-ignore
   { id: "calcom", title: "Cal.com", about: "Bookings and event types", add: "calcom", how: "key", group: "work", color: "#292929" }, // i18n-ignore
-  { id: "dropbox", title: "Dropbox", about: "Files and shared folders", add: "https://mcp.dropbox.com/mcp", how: "login", group: "work", color: "#0061ff" }, // i18n-ignore
   { id: "box", title: "Box", about: "Files, folders and metadata", add: "https://mcp.box.com/mcp", how: "app", group: "work", color: "#0061d5" }, // i18n-ignore
   { id: "notion", title: "Notion", about: "Search, read and edit pages and databases", add: "com.notion/mcp", how: "login", group: "tasks", popular: true, color: "#191919" }, // i18n-ignore
   { id: "atlassian", title: "Jira and Confluence", about: "Issues, pages and Loom (Atlassian)", add: "com.atlassian/atlassian-mcp-server", how: "login", group: "tasks", color: "#0052cc" }, // i18n-ignore
@@ -66,7 +65,6 @@ export const CATALOG: CatalogEntry[] = [
   { id: "mixpanel", title: "Mixpanel", about: "Events, funnels and reports", add: "https://mcp.mixpanel.com/mcp", how: "login", group: "data", color: "#7856ff" }, // i18n-ignore
   { id: "datadog", title: "Datadog", about: "Metrics, logs and monitors", add: "https://mcp.datadoghq.com/api/unstable/mcp-server/mcp", how: "login", group: "data", color: "#632ca6" }, // i18n-ignore
   { id: "pagerduty", title: "PagerDuty", about: "Incidents and on-call", add: "io.github.PagerDuty/pagerduty-mcp", how: "app", group: "data", color: "#06ac38" }, // i18n-ignore
-  { id: "figma", title: "Figma", about: "Design files and components", add: "com.figma.mcp/mcp", how: "login", group: "design", color: "#a259ff" }, // i18n-ignore
   { id: "canva", title: "Canva", about: "Create, edit and export designs", add: "com.canva.mcp/mcp", how: "login", group: "design", color: "#00c4cc" }, // i18n-ignore
   { id: "miro", title: "Miro", about: "Boards and sticky notes", add: "https://mcp.miro.com/mcp", how: "login", group: "design", color: "#ffd02f" }, // i18n-ignore
   { id: "webflow", title: "Webflow", about: "Sites, pages and CMS", add: "com.webflow/mcp", how: "login", group: "design", color: "#146ef5" }, // i18n-ignore
@@ -122,10 +120,12 @@ export function connectPrompt(e: CatalogEntry, { shared = false, failed }: { sha
   const name = e.id;
   // On a shared server Taskdesk's own sign-in (its link comes back to the server); on a computer on its own the kit's,
   // which comes back to localhost.
+  const kitSignIn = (n: string, browser: string) =>
+    `\`taskdesk gateway login ${n} --start\` gives the link (JSON, \`url\`); open it in ${browser} and sign in; the browser then ends on a http://localhost:53682/callback… page that does not load: pass that whole address to \`taskdesk gateway login --finish '<address>'\`.`;
   const signIn = (n: string) =>
     shared
       ? `\`api\` POST /api/logins/login with {"name": "${n}"} gives the link; open it in the server browser and finish it with \`login_fill\`.`
-      : `\`taskdesk gateway login ${n} --start\` gives the link (JSON, \`url\`); open it in Chrome and sign in; the browser then ends on a http://localhost:53682/callback… page that does not load: pass that whole address to \`taskdesk gateway login --finish '<address>'\`.`;
+      : kitSignIn(n, "Chrome");
   const redirectStep = shared
     ? `the address from \`api\` GET /api/logins/redirect?name=${name}`
     : "`http://localhost:53682/callback`";
@@ -155,12 +155,35 @@ export function connectPrompt(e: CatalogEntry, { shared = false, failed }: { sha
             : [
                 `\`taskdesk add ${e.add} --name ${name}\`.`,
                 `Sign it in: ${signIn(name)} Only a step only I can do (2FA, a consent only I may give) goes on a card, with the link.`,
+                // Vercel, Intercom and Square register apps only for a return address on this machine (localhost), not
+                // for the server's https one: the kit's own sign-in uses localhost and works from the server browser.
+                ...(shared
+                  ? [`When the service refuses this server's return address (the registration or sign-in names the redirect URI, "invalid_redirect_uri", "not in allowlist"), sign in the kit's way instead: ${kitSignIn(name, "the server browser")}`]
+                  : []),
               ];
   return `Connect ${e.title} as a connector for all my agents, and do every step yourself.
 ${failed ? `\nConnecting it right on the Connectors page failed: ${failed}\n` : ""}
 ${steps.map((x, i) => `${i + 1}. ${x}`).join("\n")}
 ${steps.length + 1}. Check it: \`taskdesk doctor\`, then one real call of a read-only tool of the new connector. Fix what fails.
 ${steps.length + 2}. Tell me in one line that it works (Settings › Connectors shows it as connected).
+
+Never ask for a password and never write a key into a message to me. Ask me only for what only I can do.`;
+}
+
+/**
+ * The prompt of the task that sets up a self-hosted server's own Google OAuth client for Protected Google
+ * (server/vault.ts, #928). An iOS client has no client secret; saving it via POST /api/logins/vault-client takes
+ * effect immediately without a server restart.
+ */
+export function protectedGoogleSetupPrompt(bundleId: string): string {
+  return `Set up Protected Google on this server by creating my own Google OAuth client (iOS type) and saving it to Taskdesk. Do every step you can in the server browser.
+
+1. Open https://console.cloud.google.com in the server browser (sign in with \`login_fill\`, or ask me on a card only if 2FA or a login is needed) and create or pick a Google Cloud project (e.g. "Taskdesk").
+2. Enable the Google APIs I want for agents: Gmail, Google Calendar, Google Drive, Google Docs, Google Sheets, and Google Slides.
+3. Under Google Auth Platform › Audience: pick External and add my Google account as a test user (or publish the app so sign-ins do not expire after 7 days; do not upload a logo, which triggers verification).
+4. Under Google Auth Platform › Clients › Create client: choose **iOS** and set Bundle ID to \`${bundleId}\`. An iOS client has no client secret.
+5. Save the resulting Client ID (ends with \`.apps.googleusercontent.com\`) to this server with \`api\` POST /api/logins/vault-client with \`{"provider": "google", "clientId": "<client id>"}\`. It takes effect at once without a restart.
+6. Tell me in one line when it is ready so I can add my Google account on my phone under Settings › Protected.
 
 Never ask for a password and never write a key into a message to me. Ask me only for what only I can do.`;
 }

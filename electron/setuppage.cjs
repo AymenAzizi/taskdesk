@@ -1,21 +1,31 @@
 // The desktop app's "Set up a new server" page (docs/deploy.md, "Without SSH"), a data: page like the start page
 // (connect.cjs offlinePage) that main.cjs updates through window.tdSetup(model) without a reload. Its buttons navigate to
 // taskdesk-setup://<action>, which main.cjs catches: new (make a token), watch?t=<token> (a pasted one), copy?what=
-// cloud|bash|watch|code, join, cancel. Everything it shows comes as plain JSON (setupclaim.cjs viewOf); no HTML from
+// cloud|bash|watch|code|agent, join, cancel. Everything it shows comes as plain JSON (setupclaim.cjs viewOf); no HTML from
 // the server is ever put into the page.
 
 const ACTION = 'taskdesk-setup://';
 // Texts in the person's language (i18n.cjs). The server's own words (setupclaim.cjs viewOf, shared with the website) stay.
 const { t: L, esc, getLang } = require('./i18n.cjs');
+const { agentPrompt } = require('./setupprompt.cjs');
+
+/**
+ * The model as the page gets it: `help` says whether "Copy for my agent" has something to copy (a failed step's log,
+ * the closed ports or an error, as in the tour; #1333). main.cjs copies the prompt itself (copy?what=agent): a data:
+ * page has no clipboard.
+ */
+function pageModel(model) {
+  return model && model.mode === 'watch' ? { ...model, help: !!agentPrompt(model.view) } : model;
+}
 
 function setupPage(model) {
-  const json = JSON.stringify(model).replace(/</g, '\\u003c');
+  const json = JSON.stringify(pageModel(model)).replace(/</g, '\\u003c');
   const h = (key) => esc(L(key));
   // The script's own words, in the person's language.
   const words = JSON.stringify({
     server: L('Server {where}'), reachable: L('reachable'), unreachable: L('not reachable'), checking: L('checking'),
     open: L('Open {ports} in the firewall in front of the server ({name}):'), join: L('Join {host}'), joinNow: L('Join now'),
-    joining: L('Joining…'), until: L('valid until {time}'),
+    joining: L('Joining…'), until: L('valid until {time}'), help: L('Copy for my agent'), copied: L('Copied'),
   }).replace(/</g, '\\u003c');
   const html = `<!doctype html><html lang="${getLang()}"><head><meta charset="utf-8"><title>${h('Taskdesk · Set up a new server')}</title><style>
   :root { --bg:#fafaf8; --ink:#2b2724; --muted:#857d76; --line:#e7e3de; --soft:#f1eeea; --accent:#d97757; --ok:#5b9a6b; --bad:#c2554a; --btn:#2b2724; --btnink:#fafaf8; }
@@ -75,7 +85,7 @@ function setupPage(model) {
       <h2>${h('Your join code')}</h2>
       <div class="code" id="code"></div>
       <div class="row"><button id="join" type="button">${h('Join now')}<kbd>↵</kbd></button><button id="copycode" type="button" class="alt">${h('Copy')}</button><span class="fine" id="until"></span></div>
-      <p class="fine">${h('It works once, for one device. On your phone: scan it from the website’s setup page, or paste it in the phone app.')}</p>
+      <p class="fine">${h('It works once, for one computer. For your phone: after the join, open Settings › Taskdesk network › Add a phone and scan that code.')}</p>
     </div>
     <ol id="steps"></ol>
     <p class="fine" id="srv"></p>
@@ -85,6 +95,7 @@ function setupPage(model) {
       <div id="fix" hidden><p style="margin-top:10px" id="fixhead"></p><p id="fixtext" style="color:var(--ink)"></p></div>
     </div>
     <details id="logbox" hidden><summary>${h('What the server logged')}</summary><pre id="log"></pre></details>
+    <div class="row" id="helprow" hidden><button type="button" id="help" title="${h('Copy the problem as a prompt for Claude Code or Codex (A)')}">${h('Copy for my agent')}<kbd>A</kbd></button></div>
     <details id="ud">
       <summary>${h('User data for your new server')}</summary>
       <p class="fine" style="margin-top:8px">${h('Paste it into the user data (or “initialization script”, “cloud-init”) field when you create the machine. Most providers take the cloud-config; use the script where only a shell script fits.')}</p>
@@ -92,12 +103,12 @@ function setupPage(model) {
       <textarea id="udt" readonly spellcheck="false"></textarea>
       <div class="row"><button type="button" id="copyud" class="alt">${h('Copy user data')}</button></div>
     </details>
-    <details id="other"><summary>${h('Watch on another device')}</summary><p class="fine" style="margin-top:8px">${h('The setup page on the website shows the same, with a QR code for the phone app. The token is in the part after #, which no server ever sees.')}</p><div class="row"><button type="button" id="copyw" class="alt">${h('Copy the link')}</button></div></details>
+    <details id="other"><summary>${h('Watch on another device')}</summary><p class="fine" style="margin-top:8px">${h('The setup page on the website shows the same. The token is in the part after #, which no server ever sees.')}</p><div class="row"><button type="button" id="copyw" class="alt">${h('Copy the link')}</button></div></details>
     <div class="row"><button id="stop" type="button" class="alt">${h('Stop watching')}<kbd>Esc</kbd></button></div>
   </section>
 </main>
 <script>
-  let m = ${json}, tab = 'cloud';
+  let m = ${json}, tab = 'cloud', copied = 0;
   const W = ${words};
   const $ = (id) => document.getElementById(id);
   const go = (a) => { location.href = ${JSON.stringify(ACTION)} + a; };
@@ -127,6 +138,7 @@ function setupPage(model) {
     $('fw').className = 'box' + (v.fix ? ' bad' : '');
     if (v.fix) { $('fixhead').textContent = W.open.replace('{ports}', v.fix.ports).replace('{name}', v.fix.name); $('fixtext').textContent = v.fix.text; }
     $('logbox').hidden = !(v.log && v.log.length); $('log').textContent = (v.log || []).join('\\n');
+    $('helprow').hidden = !m.help; $('help').firstChild.textContent = copied ? W.copied : W.help;
     $('joinbox').hidden = !v.join;
     if (v.join) {
       $('code').textContent = v.join.code;
@@ -150,6 +162,14 @@ function setupPage(model) {
   $('copycode').onclick = () => go('copy?what=code');
   $('copyud').onclick = () => go('copy?what=' + tab);
   $('copyw').onclick = () => go('copy?what=watch');
+  const copyHelp = () => {
+    if (!m.help) return;
+    go('copy?what=agent');
+    clearTimeout(copied);
+    copied = setTimeout(() => { copied = 0; render(); }, 2000);
+    render();
+  };
+  $('help').onclick = copyHelp;
   $('tcloud').onclick = () => { tab = 'cloud'; render(); };
   $('tbash').onclick = () => { tab = 'bash'; render(); };
   addEventListener('keydown', (e) => {
@@ -158,6 +178,7 @@ function setupPage(model) {
     if (m.mode === 'start' && e.key === 'n') go('new');
     if (m.mode === 'start' && e.key === 'c') go('create');
     if (m.mode === 'watch' && e.key === 'Enter' && m.view && m.view.join && !m.joining) go('join');
+    if (m.mode === 'watch' && e.key === 'a' && !e.metaKey && !e.ctrlKey && !e.altKey) copyHelp();
   });
   render();
   if (m.mode === 'watch') $('ud').open = !!m.fresh;
@@ -174,4 +195,4 @@ function parseAction(url) {
   return { action: action.replace(/\/+$/, ''), params: new URLSearchParams(query) };
 }
 
-module.exports = { ACTION, setupPage, parseAction };
+module.exports = { ACTION, setupPage, parseAction, pageModel };

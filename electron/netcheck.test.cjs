@@ -131,3 +131,53 @@ test('probeServer: refused, HTTP error, ok, mesh helper down', async () => {
   const mesh = await n.probeServer({ url: 'http://127.0.0.1:5999', mesh: true, ensureMesh: async () => { throw new Error('no helper'); } });
   assert.deepEqual(mesh, { ok: false, reason: 'mesh' });
 });
+
+test('probeServer: on the Taskdesk network no answer never blames Tailscale or a VPN', async () => {
+  const timeout = async () => { throw Object.assign(new Error('x'), { name: 'TimeoutError' }); };
+  const ok = async () => {};
+  const t = await n.probeServer({ url: 'http://127.0.0.1:5999', mesh: true, ensureMesh: ok, fetchFn: timeout });
+  assert.deepEqual(t, { ok: false, reason: 'meshroute', tailscale: null });
+  // The helper's own 502 with X-Taskdesk-Net-Error: no way to the server (not the server's own error).
+  const proxy502 = async () => ({ status: 502, headers: new Headers({ 'x-taskdesk-net-error': 'unreachable' }) });
+  assert.equal((await n.probeServer({ url: 'http://127.0.0.1:5999', mesh: true, ensureMesh: ok, fetchFn: proxy502 })).reason, 'meshroute');
+  // A 502 of the server itself stays an HTTP error.
+  const server502 = async () => ({ status: 502, headers: new Headers() });
+  assert.equal((await n.probeServer({ url: 'http://127.0.0.1:5999', mesh: true, ensureMesh: ok, fetchFn: server502 })).reason, 'http');
+  const words = n.textOf('server', { ok: false, reason: 'meshroute' });
+  assert.equal(words.title, 'The server does not answer over the Taskdesk network');
+  assert.ok(!/Tailscale|VPN/.test(words.title + words.hint));
+});
+
+// A fake node:dns that records how it was asked: `lookup` is the system resolver, `Resolver` asks the servers directly.
+function fakeDns({ lookup = async () => [{ address: '192.0.2.1', family: 4 }], resolve4 = async () => ['192.0.2.1'] } = {}) {
+  const asked = [];
+  return {
+    asked,
+    promises: {
+      lookup: async (...a) => (asked.push('lookup'), lookup(...a)),
+      Resolver: class { resolve4(...a) { asked.push('direct'); return resolve4(...a); } },
+    },
+  };
+}
+
+test('DNS check on macOS asks only the system resolver, never a DNS server directly (#1307: Local Network alert)', async () => {
+  assert.equal(n.dnsMode('darwin'), 'system');
+  const ok = fakeDns();
+  assert.equal(await n.checkDns(ok, 'darwin'), true);
+  assert.deepEqual(ok.asked, ['lookup']);
+  const fail = fakeDns({ lookup: async () => { throw Object.assign(new Error('x'), { code: 'ENOTFOUND' }); } });
+  assert.equal(await n.checkDns(fail, 'darwin'), false);
+  assert.deepEqual(fail.asked, ['lookup']);
+  assert.equal(await n.checkDns(fakeDns({ lookup: async () => [] }), 'darwin'), false);
+});
+
+test('DNS check on Windows and Linux still asks the DNS servers themselves (no OS cache)', async () => {
+  for (const platform of ['win32', 'linux']) {
+    assert.equal(n.dnsMode(platform), 'direct');
+    const ok = fakeDns();
+    assert.equal(await n.checkDns(ok, platform), true);
+    assert.deepEqual(ok.asked, ['direct']);
+    const fail = fakeDns({ resolve4: async () => { throw Object.assign(new Error('x'), { code: 'ETIMEOUT' }); } });
+    assert.equal(await n.checkDns(fail, platform), false);
+  }
+});

@@ -229,3 +229,11 @@ test('a quiet scheduled end hides its own chat line, and nothing else', () => {
   assert.equal(quietLineToHide(evs, 'Found a new mail.'), null);
   assert.equal(quietLineToHide(evs, ''), null);
 });
+
+test('runGate: a timed-out pipeline ends as a whole and does not keep the caller waiting', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-pipe-'));
+  const t0 = Date.now();
+  const r = await runGate('sleep 30 | cat', dir, null, 't1', 300);
+  assert.equal(r.timedOut, true);
+  assert.ok(Date.now() - t0 < 5_000);
+});

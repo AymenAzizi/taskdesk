@@ -531,6 +531,18 @@ test('gateway login: a bot check in front of the registration says so (Vercel fi
   assert.equal(gw.botCheck(new Response('', { status: 403, headers: { 'cf-mitigated': 'challenge' } })), true)
 })
 
+test('gateway login: a refused registration names the service\'s reason (Dropbox: only pre-registered partners)', async () => {
+  fs.mkdirSync(process.env.TASKDESK_KIT_HOME, { recursive: true })
+  fs.writeFileSync(path.join(process.env.TASKDESK_KIT_HOME, 'connectors.json'), JSON.stringify({ connectors: { nr: { type: 'http', url: 'https://nr.example.com/mcp' } } }))
+  const f = async (u) => {
+    const p = new URL(u).pathname
+    if (p.startsWith('/.well-known/oauth-authorization-server')) return Response.json({ issuer: 'https://nr.example.com', authorization_endpoint: 'https://nr.example.com/authorize', token_endpoint: 'https://nr.example.com/token', registration_endpoint: 'https://nr.example.com/register' })
+    if (p === '/register') return Response.json({ error: 'registration_not_supported', error_description: 'Only pre-registered MCP trusted partners are allowed.' }, { status: 403 })
+    return new Response('', { status: 404 })
+  }
+  await assert.rejects(gw.startLogin('nr', { redirect: 'https://x.example.com/cb', f }), /nr: client registration failed \(403: Only pre-registered MCP trusted partners are allowed\.\)/)
+})
+
 test('gateway login: an OAuth app of your own (no registration; its secret from the key store)', async () => {
   fs.mkdirSync(process.env.TASKDESK_KIT_HOME, { recursive: true })
   fs.writeFileSync(path.join(process.env.TASKDESK_KIT_HOME, 'connectors.json'), JSON.stringify({ connectors: { own: { type: 'http', url: 'https://own.example.com/mcp', oauthClient: { id: 'my-app', secret: '${OWN_OAUTH_CLIENT_SECRET}' } } } }))
@@ -597,7 +609,7 @@ test('a protected connector: tools list without approval, calls only with one, r
     assert.deepEqual(list.result.tools.map(t => t.name), ['peek', 'poke'])
     assert.ok(fs.existsSync(path.join(store.dir, 'protected-cache', 'priv.json')), 'the list is kept for later sessions')
     const blocked = await (await post(url, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'peek', arguments: {} } })).json()
-    assert.match(blocked.error.message, /protected/)
+    assert.match(blocked.error.message, /Asks you.*approves it on their phone/)
     const grant = { 'x-taskdesk-grant': 'grant_abc123', 'x-taskdesk-grant-token': 'access-token-xyz', 'x-taskdesk-grant-mode': 'read', 'x-taskdesk-grant-expires': String(Date.now() + 60_000) }
     const peek = await (await post(url, { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'peek', arguments: {} } }, TOKEN, grant)).json()
     assert.deepEqual(JSON.parse(peek.result.content[0].text), { MS365_MCP_OAUTH_TOKEN: 'access-token-xyz' })
@@ -627,6 +639,31 @@ test('protect add writes a protected connector that is never registered for Clau
   assert.deepEqual(file.scopes, ['https://www.googleapis.com/auth/drive.readonly'])
   assert.equal(e.env.WORKSPACE_MCP_CREDENTIALS_DIR, dir)
   assert.equal((fs.statSync(path.join(dir, 'me@example.com.json')).mode & 0o777).toString(8), '600')
+})
+
+test('a connector at "Never for agents": not listed, every call refused; setLevel takes it out of Claude Code and back', async () => {
+  const { g, u: base } = await start({ on: { type: 'stdio', command: process.execPath, args: [fakeServer] }, off: { type: 'stdio', command: process.execPath, args: [fakeServer], level: 'never' } })
+  try {
+    const list = await (await fetch(`${base}/connectors`, { headers: { authorization: `Bearer ${TOKEN}` } })).json()
+    assert.deepEqual(list.connectors, ['on'])
+    const r = await (await post(`${base}/mcp/off`, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {} } })).json()
+    assert.match(r.error.message, /turned off for agents/)
+  } finally {
+    await g.close()
+  }
+  const { setLevel } = await import('../lib/connectors.mjs')
+  let all = { slack: { type: 'http', url: 'https://mcp.example.com/mcp' }, 'google-private': { type: 'stdio', protected: { provider: 'google' } } }
+  const calls = []
+  const io = { load: () => structuredClone(all), store: x => (all = x), reg: n => calls.push(`reg ${n}`), unreg: n => calls.push(`unreg ${n}`) }
+  assert.equal(setLevel('slack', 'never', io), 'never')
+  assert.equal(all.slack.level, 'never')
+  assert.equal(setLevel('slack', 'free', io), 'free')
+  assert.equal(all.slack.level, undefined)
+  assert.deepEqual(calls, ['unreg slack', 'reg slack'])
+  // "Asks you" is not a kit level; a protected connector's level is Taskdesk's (server/vault.ts).
+  assert.throws(() => setLevel('slack', 'approval', io), /Asks you/)
+  assert.throws(() => setLevel('google-private', 'never', io), /phone/)
+  assert.throws(() => setLevel('nope', 'never', io), /No connector/)
 })
 
 test('ensureToken: a server set up without a Mac makes its own gateway key, once; never without a gateway of its own', () => {

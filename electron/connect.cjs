@@ -22,6 +22,13 @@ function backoff(attempt, random = Math.random) {
   return Math.round(base * (0.8 + 0.4 * random()));
 }
 
+/** How often the window looks whether the app's own starting service answers yet (main.cjs scheduleRetry). */
+const START_WATCH_MS = 1000;
+/** Whether to look that often: only for the service on this computer (a loopback call), never for a server. Pure. */
+function watchesStart(reason) {
+  return reason?.kind === 'starting';
+}
+
 function isLocal(url) {
   try {
     const host = new URL(url).hostname;
@@ -43,6 +50,7 @@ function reasonOf({ url, online, status = null, mesh = false }) {
   return { kind: online ? 'unreachable' : 'offline' };
 }
 
+
 const TEXT = {
   connecting: { title: 'Connecting to Taskdesk…', body: '' },
   starting: { title: 'Starting Taskdesk…', body: 'The Taskdesk service on this computer is not up yet. This is normal right after you log in or on the first start.' },
@@ -50,7 +58,7 @@ const TEXT = {
   // the join link the server's setup ended with (docs/deploy.md). A tailnet address still works, as the second way.
   noservice: {
     title: 'Connect to your Taskdesk server',
-    body: 'Paste the join link your server’s setup gave you (taskdesk://join?…). A new one: Settings › Taskdesk network on a device that is in already, or sudo taskdesk-join on the server. No server yet? Set one up below.',
+    body: 'Paste the join code your server’s setup gave you (taskdesk://join?…). A new one: Settings › Taskdesk network on a device that is in already, or sudo taskdesk-join on the server. No server yet? Set one up below.',
   },
   // A server on the Taskdesk network (docs/mesh.md): no Tailscale, the app's own helper connects.
   meshdown: {
@@ -89,7 +97,8 @@ function pageState({ url, reason, nextAt = null, attempt = 0, mac = true, privat
   // The app's own service on its first half minute (the first start, or right after login): a calm start screen, no
   // error words, no Retry and no server offer yet; only when it takes longer the help and the second choice show.
   const calm = Boolean(selfService && reason.kind === 'starting' && !changing && attempt < CALM_ATTEMPTS);
-  if (calm) body = L('This takes a few seconds.');
+  // It says what runs: on a new computer the first start of the service takes longer (#1284).
+  if (calm) body = L('The Taskdesk service on this computer is starting. The first start can take up to a minute.');
   // The check names the exact cause (no internet, DNS, Tailscale off, refused, …): it wins over the general text.
   if (net && net.verdict !== 'ok' && reason.kind !== 'error') {
     title = net.title;
@@ -147,9 +156,16 @@ function offlinePage(state) {
   [hidden] { display:none !important }
   html,body { height:100%; margin:0 }
   body { font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue",sans-serif; background:var(--bg); color:var(--ink);
-    display:grid; place-items:center; -webkit-app-region:drag; user-select:none }
-  .card { width:min(420px,86vw); text-align:center; opacity:0; animation:in .35s ease-out .25s forwards }
-  @keyframes in { from { opacity:0; transform:translateY(6px) } to { opacity:1; transform:none } }
+    display:grid; place-items:center; user-select:none }
+  /* The window moves by its top strip only, never by the whole page (#1438): Electron keeps a page's drag region after
+     the window navigates on until the next page reports its own, and on the Mac (hidden title bar) a click into a drag
+     region moves the window instead of reaching the page. The whole start page as one drag region left the app's first
+     clicks dead while its page already showed. */
+  .drag { position:fixed; inset:0 0 auto 0; height:44px; -webkit-app-region:drag }
+  /* Drawn in the first frame: the window shows on that frame (ready-to-show), so a card that faded in from opacity 0
+     left an empty window whenever the next frames came late (#1284). It only settles into place. */
+  .card { width:min(420px,86vw); text-align:center; animation:in .35s ease-out }
+  @keyframes in { from { transform:translateY(6px) } to { transform:none } }
   .orb { position:relative; width:84px; height:84px; margin:0 auto 22px; color:var(--accent) }
   .orb .dot { position:absolute; inset:30px; border-radius:50%; background:currentColor; transition:background .3s }
   .orb .ring { position:absolute; inset:30px; border-radius:50%; border:2px solid currentColor; opacity:0; animation:ring 2.4s cubic-bezier(.2,.6,.3,1) infinite }
@@ -183,6 +199,7 @@ function offlinePage(state) {
   body[data-kind=connecting] button, body[data-kind=connecting] .host, body[data-kind=connecting] details { visibility:hidden }
   @media (prefers-reduced-motion: reduce) { .ring, .spin { animation:none !important } }
 </style></head><body>
+<div class="drag"></div>
 <div class="card" role="status" aria-live="polite">
   <div class="orb" aria-hidden="true"><div class="ring"></div><div class="ring"></div><div class="ring"></div><div class="dot"></div></div>
   <h1 id="t"></h1><p id="b"></p>
@@ -190,7 +207,7 @@ function offlinePage(state) {
   <div class="next" id="n"></div>
   <button id="r" type="button">${h('Retry now')}<kbd>↵</kbd></button>
   <div id="m" hidden><p class="alt">${h('Tasks on this Mac don’t need the server.')}</p><button id="mb" type="button" class="alt-btn">${h('Use this Mac')}<kbd>M</kbd></button></div>
-  <form id="f" hidden><input id="u" type="text" placeholder="taskdesk://join?…" spellcheck="false" autocomplete="off" aria-label="${h('Join link of your Taskdesk server')}" title="${h('The join link from your server’s setup. On a tailnet, the server’s https address works too.')}"><button type="submit">${h('Connect')}</button></form>
+  <form id="f" hidden><input id="u" type="text" placeholder="taskdesk://join?…" spellcheck="false" autocomplete="off" aria-label="${h('Join code of your Taskdesk server')}" title="${h('The join code from your server’s setup. On a tailnet, the server’s https address works too.')}"><button type="submit">${h('Connect')}</button></form>
   <div id="su" hidden><p class="alt">${h('No server yet? One with any cloud provider sets itself up, no SSH needed.')}</p><button id="sub" type="button" class="alt-btn">${h('Set up a new server')}<kbd>N</kbd></button></div>
   <button id="c" type="button" class="alt-btn" hidden>${h('Cancel')}<kbd>Esc</kbd></button>
   <div id="cs" hidden><button id="csb" type="button" class="alt-btn" title="${h('Connect to another server, or join one with a code')}">${h('Change server')}<kbd>S</kbd></button></div>
@@ -289,4 +306,4 @@ function wantsNetCheck(reason, mesh = false) {
   return Boolean(mesh && reason.kind === 'error' && [502, 503, 504].includes(reason.status));
 }
 
-module.exports = { MESH_WAIT_MS, DRAW_MS, LIVE_MS, WATCH_MS, loadTimeout, afterLoad, wantsNetCheck, mayRetry, RETRY_URL, SERVER_URL, LOCAL_URL, CHANGE_URL, SETUP_URL, backoff, isLocal, reasonOf, pageState, offlinePage };
+module.exports = { START_WATCH_MS, watchesStart, MESH_WAIT_MS, DRAW_MS, LIVE_MS, WATCH_MS, loadTimeout, afterLoad, wantsNetCheck, mayRetry, RETRY_URL, SERVER_URL, LOCAL_URL, CHANGE_URL, SETUP_URL, backoff, isLocal, reasonOf, pageState, offlinePage };

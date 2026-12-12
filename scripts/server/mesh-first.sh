@@ -16,8 +16,9 @@
 #  4. The base hardening (scripts/server/harden.sh) unless WITH_HARDEN=0. Without Tailscale SSH it keeps root's SSH key
 #     login (key only, no passwords) when root has an authorized key, else it leaves SSH as it is and says so.
 #  5. /etc/taskdesk/motd (shown at every SSH login, with a fresh join code until the first device joined) and a join
-#     code with a QR code: paste it into the desktop app's start page or scan it with the phone app. 30 minutes, one
-#     device; a new one any time with `sudo taskdesk-join`.
+#     code with a QR code for a computer: paste it into the desktop app's start page. 30 minutes, one device; a new
+#     one any time with `sudo taskdesk-join`. A phone gets its own code on that computer (Settings › Taskdesk network
+#     › Add a phone).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -117,8 +118,9 @@ else
   SSH_NOTE="as before: no SSH key for root, so passwords still work (add a key to /root/.ssh/authorized_keys, then sudo $DEPLOY_DIR/scripts/server/harden.sh)"
 fi
 motd "Taskdesk is on its own Taskdesk network (${CONTROL:-not set up}), nothing else of it is public." \
-  "  Open it:  the desktop app (https://github.com/taskdeskdev/taskdesk/releases/tag/desktop) or the phone app, with a join code:" \
-  "            sudo taskdesk-join   (one device, 30 minutes; for $OWNER_ID, the admin)" \
+  "  Open it:  the desktop app on a computer (https://github.com/taskdeskdev/taskdesk/releases/tag/desktop), with a join code:" \
+  "            sudo taskdesk-join   (one computer, 30 minutes; for $OWNER_ID, the admin)" \
+  "  Phone:    after that, on the computer: Settings › Taskdesk network › Add a phone, and scan that code" \
   "  SSH:      $SSH_NOTE" \
   "  Update:   sudo $DEPLOY_DIR/scripts/update-server.sh" \
   "  Check:    sudo /srv/taskdesk/app/scripts/doctor-server.sh" \
@@ -152,5 +154,6 @@ else
   "$HERE/mesh.sh" --join "$OWNER_ID"
 fi
 echo "SSH: $SSH_NOTE"
-echo "Install the desktop app (Mac, Windows, Linux: https://github.com/taskdeskdev/taskdesk/releases/tag/desktop) or the phone app and paste or scan the join link above (on a Mac also File › Change Server…). The join also connects that computer as yours."
+echo "The join link above is for a computer: install the desktop app (Mac, Windows, Linux: https://github.com/taskdeskdev/taskdesk/releases/tag/desktop) and paste it there (on a Mac also File › Change Server…). The join also connects that computer as yours."
+echo "Your phone: after that, open Settings › Taskdesk network › Add a phone on the computer and scan that code with the phone app."
 echo "The code works once, for 30 minutes. A new one: sudo taskdesk-join"

@@ -117,8 +117,10 @@ function installPage(state) {
   html,body { height:100%; margin:0 }
   body { font:14px/1.5 -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif; background:var(--bg); color:var(--ink);
     display:grid; place-items:center; -webkit-app-region:drag; user-select:none }
-  .card { width:min(360px,86vw); text-align:center; opacity:0; animation:in .35s ease-out .1s forwards }
-  @keyframes in { from { opacity:0; transform:translateY(6px) } to { opacity:1; transform:none } }
+  /* Drawn in the first frame: the window shows on that frame (ready-to-show), so a card that faded in from opacity 0
+     left an empty window whenever the next frames came late (#1284). It only settles into place. */
+  .card { width:min(360px,86vw); text-align:center; animation:in .35s ease-out }
+  @keyframes in { from { transform:translateY(6px) } to { transform:none } }
   .orb { position:relative; width:84px; height:84px; margin:0 auto 22px; color:var(--accent) }
   .orb .dot { position:absolute; inset:30px; border-radius:50%; background:currentColor }
   .orb .ring { position:absolute; inset:30px; border-radius:50%; border:2px solid currentColor; opacity:0; animation:ring 2.4s cubic-bezier(.2,.6,.3,1) infinite }

@@ -16,6 +16,7 @@ import type { SpawnOptions, SpawnedProcess } from '@anthropic-ai/claude-agent-sd
 import { DATA_DIR } from './store.ts';
 import { getPerson, isMultiplayer } from './people.ts';
 import { personHome } from './authz.ts';
+import { uploadMayGo } from './routes/media.ts';
 import { runAs } from './runas.ts';
 import { type Place, type PlaceStatus, httpsOrigin, setMacPlaces, sq } from './places.ts';
 import { execOnMac, macCanSpawn, macStatus, spawnOnMac } from './macchannel.ts';
@@ -156,9 +157,9 @@ export async function fetchMacFiles(person: string | null, files: string[], task
  * each one the message names is copied to the Mac's ~/tmp/taskdesk-uploads and the message points there. A file that
  * cannot be copied keeps its path (the agent then says it cannot read it).
  */
-export async function sendUploadsToMac(person: string | null, taskId: string, message: string): Promise<string> {
+export async function sendUploadsToMac(person: string | null, taskId: string, message: string, writers: readonly (string | null | undefined)[] = [person]): Promise<string> {
   const root = path.join(DATA_DIR, 'uploads') + path.sep;
-  const isFile = (p: string) => path.resolve(p).startsWith(root) && !!fs.statSync(p, { throwIfNoEntry: false })?.isFile();
+  const isFile = (p: string) => path.resolve(p).startsWith(root) && !!fs.statSync(p, { throwIfNoEntry: false })?.isFile() && uploadMayGo(p, writers);
   const files = [...uploadPaths(message, root, isFile), ...taskVoiceFiles(message, taskId)];
   const home = macStatus(person).info?.home;
   if (!files.length || !home) return message;

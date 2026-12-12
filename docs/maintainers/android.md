@@ -103,8 +103,9 @@ then the app installs as an APK from the GitHub Actions run and works without pu
 - Attachments: the system photo picker (no storage permission), the camera through a FileProvider in the cache folder,
   or any file; each is uploaded (`/api/upload`, 50 MB, the listener's limit) and named in the message with the same
   "Attached files" text as the web (`Attachments` in `Media.kt`, tested). The share sheet (text, links, files) opens
-  "Share to…" (`ui/SharePickerScreen.kt`, the list rule `ShareTargets.kt` with web/sharetargets.cases.json): New task
-  with them, or one of my tasks, whose chat opens with them in the reply box.
+  "Share to…" (`ui/SharePickerScreen.kt`: the task list, `TaskListScreen` with a `pick`, so its views, the Bots and Mine
+  or Everyone; the search rule `ShareTargets.kt` with web/sharetargets.cases.json): New task on top with them, or any
+  session, whose chat opens with them in the reply box.
 - Media: a card's `media` and file links to images and videos show in the chat, read through `/media` with the phone's
   token (`MediaLoader`, no image library); a tap opens them full screen (swipe, pinch and double-tap zoom, videos in a
   VideoView). Voice messages play from `/media?voice=`.
