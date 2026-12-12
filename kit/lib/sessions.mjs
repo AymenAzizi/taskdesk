@@ -24,8 +24,8 @@ const MAX_MESSAGES = 80
 const MAX_TEXT = 6000
 
 /** Text Taskdesk itself writes as the first message of its own agy calls and sessions. */
-// Also Taskdesk's Antigravity sign-in check (`agyLoginArgs` in server/antigravity.ts) and an older one-sentence summary call.
-const OWN_PREFIX = /^\s*(You are the Taskdesk|\[Taskdesk|You name and summari[sz]e|You summari[sz]e task requests|\{"action"|Reply with exactly: Signed in to Antigravity)/
+// Also Taskdesk's Antigravity sign-in check (`agyLoginArgs` in server/antigravity.ts), an older one-sentence summary call and the folder pick (server/folderpick.ts).
+const OWN_PREFIX = /^\s*(You are the Taskdesk|\[Taskdesk|You name and summari[sz]e|You summari[sz]e task requests|You pick the working folder for a new task|\{"action"|Reply with exactly: Signed in to Antigravity)/
 
 /** A Codex user message that is context the CLI adds, not what the person typed. */
 const CODEX_CONTEXT = /^\s*(<environment_context>|<user_instructions>|<permissions|<user_shell_command>|<turn_aborted>|# AGENTS\.md|<INSTRUCTIONS>)/

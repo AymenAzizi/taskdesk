@@ -74,6 +74,7 @@ test('agy offsets and bodies stored as bytes (BLOB) split the same; more own cal
   assert.deepEqual(splitSteps(b('aöb'), b(j([[0, 0], [2, 3]]))), [{ step: 0, text: 'aö' }, { step: 2, text: 'b' }])
   assert.equal(ownAgy('You summarize task requests in one plain sentence.'), true)
   assert.equal(ownAgy('Reply with exactly: Signed in to Antigravity.'), true)
+  assert.equal(ownAgy('You pick the working folder for a new task of a coding agent.'), true)
   assert.equal(ownAgy('You summarized my notes wrong'), false)
 })
 
