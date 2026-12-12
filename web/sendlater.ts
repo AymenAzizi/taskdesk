@@ -52,8 +52,8 @@ export type OutItem = {
   sentAt?: number;
   cancelledAt?: number;
   remind?: Remind;
-  /** The conversation as it was before the send held it (a send later puts it in Done): Cancel puts it back. */
-  before?: { state: string; snoozeUntil?: number | null; draft?: string | null };
+  /** The conversation as it was before the send held it (a reply or send later puts it in Done): Cancel puts it back. */
+  before?: { state: string; unread?: boolean; snoozeUntil?: number | null; draft?: string | null };
   /** The result of the send (its message, the new mail's thread). */
   result?: { messageId?: string; url?: string };
 };

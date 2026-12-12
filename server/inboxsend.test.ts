@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { until } from './testuntil.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-inboxsend-'));
 fs.mkdirSync(path.join(dir, 'data', 'events'), { recursive: true });
@@ -70,7 +71,7 @@ test('setup: a Gmail channel, drafts by hand', async () => {
   assert.equal((await api('GET', '/api/inbox/outbox')).body.undoSeconds, 10, 'the undo window is 10 s by default');
 });
 
-test('undo send: held 10 s on the service; Undo puts the exact text back; nothing goes out', async () => {
+test('undo send: held 10 s on the service; leaves Inbox at once; Undo puts it and the exact text back; nothing goes out', async () => {
   const id = await thread('t1');
   await api('POST', `/api/inbox/threads/${id}`, { draft: 'Draft by me' });
   const r = await api('POST', '/api/inbox/outbox', { key: 'undo-0001', kind: 'reply', thread: id, body: { text: 'It costs 10 €.\n\nTim', mode: 'reply' } });
@@ -78,6 +79,7 @@ test('undo send: held 10 s on the service; Undo puts the exact text back; nothin
   assert.equal(r.body.item.state, 'waiting');
   assert.equal(r.body.item.sendAt, now + 10_000);
   assert.equal(inbox.findThread(null, id)!.draft, undefined, 'the draft leaves the compose while it waits');
+  assert.equal(inbox.findThread(null, id)!.state, 'done', 'the conversation leaves the Inbox right away, like Archive');
   // The same key again (a double click): the same send, never a second one.
   const again = await api('POST', '/api/inbox/outbox', { key: 'undo-0001', kind: 'reply', thread: id, body: { text: 'other' } });
   assert.equal(again.body.item.body.text, 'It costs 10 €.\n\nTim');
@@ -89,6 +91,7 @@ test('undo send: held 10 s on the service; Undo puts the exact text back; nothin
   assert.equal(c.status, 200);
   assert.equal(c.body.item.state, 'cancelled');
   assert.equal(c.body.item.body.mode, 'reply', 'the compose comes back as it was');
+  assert.equal(inbox.findThread(null, id)!.state, 'draft', 'Undo puts the conversation back in the Inbox');
   assert.equal(inbox.findThread(null, id)!.draft?.text, 'It costs 10 €.\n\nTim');
   assert.equal(inbox.findThread(null, id)!.draft?.by, 'person');
   now += 60_000;
@@ -227,7 +230,7 @@ test('new mail with the undo window goes out as a new thread; the same key never
   assert.equal(sent.length, before + 1);
 });
 
-test('undo window off: Send goes now, in the call; only the person changes the window (agents 403)', async () => {
+test('undo window off: Send returns at once and sends in the background; only the person changes the window (agents 403)', async () => {
   assert.equal((await api('POST', '/api/inbox/outbox/settings', { undoSeconds: 7 })).status, 400);
   const byAgent = await api('POST', '/api/inbox/outbox/settings', { undoSeconds: 0 }, agentCtx);
   assert.equal(byAgent.status, 403, 'an agent cannot take the undo window away');
@@ -235,10 +238,16 @@ test('undo window off: Send goes now, in the call; only the person changes the w
   assert.equal((await api('POST', '/api/inbox/outbox/settings', { undoSeconds: 0 })).body.undoSeconds, 0);
   const id = await thread('t9');
   const before = sent.length;
-  const r = await api('POST', '/api/inbox/outbox', { key: 'now-00009', kind: 'reply', thread: id, body: { text: 'Right away.' } });
-  assert.equal(r.body.item.state, 'sent');
-  assert.equal(sent.length, before + 1);
-  await api('POST', '/api/inbox/outbox/settings', { undoSeconds: 10 });
+  try {
+    const r = await api('POST', '/api/inbox/outbox', { key: 'now-00009', kind: 'reply', thread: id, body: { text: 'Right away.' } });
+    assert.equal(r.body.item.state, 'sending', 'returns immediately while sending in the background');
+    assert.equal(inbox.findThread(null, id)!.state, 'done', 'leaves the Inbox immediately');
+    await until('the background send finished', () => out.readOut(null).items.find((x) => x.id === 'now-00009')?.state !== 'sending', 2000, { poll: 5 });
+    assert.equal(out.readOut(null).items.find((x) => x.id === 'now-00009')!.state, 'sent');
+    assert.equal(sent.length, before + 1);
+  } finally {
+    await api('POST', '/api/inbox/outbox/settings', { undoSeconds: 10 });
+  }
 });
 
 test('agents: 403 on send, cancel, restore and reminders; reading is fine; nothing goes out', async () => {

@@ -171,35 +171,38 @@ export async function createSend(person: string | null, input: Record<string, un
     ...(remind ? { remind } : {}),
   };
   if (thread) {
-    // The draft leaves the compose while the send waits (no second Send of the same text); a send later also puts the
-    // conversation in Done, as after a send. Cancel puts both back.
-    item.before = { state: thread.state, snoozeUntil: thread.snoozeUntil ?? null, draft: thread.draft?.text ?? null };
+    // The draft leaves the compose while the send waits (no second Send of the same text); a reply also leaves the Inbox
+    // right away (Done), as after a send, so Send feels instant like Archive. Cancel or failure puts both back.
+    item.before = { state: thread.state, unread: thread.unread, snoozeUntil: thread.snoozeUntil ?? null, draft: thread.draft?.text ?? null };
   }
   data.items.push(item);
   save(person, data);
-  if (thread) await holdThread(person, item, thread);
-  // Undo window off: it goes now, in this call (the page shows the result at once).
-  if (sendAt <= now) await fire(person, item.id);
+  if (thread) holdThread(person, item, thread);
+  // Undo window off: start the send now in the background so Send returns at once (the toast tracks it).
+  if (sendAt <= now) void fire(person, item.id).catch((e: Error) => console.error(`[inbox-out] ${item.id}: ${e.message}`));
   return { item: readOut(person).items.find((i) => i.id === key) ?? item, created: true };
 }
 
-async function holdThread(person: string | null, item: OutItem, t: InboxThread) {
+function holdThread(person: string | null, item: OutItem, t: InboxThread) {
   const fields: Record<string, unknown> = {};
-  // A forward does not use the draft: the draft stays.
-  if (item.body.mode !== 'forward' && t.draft && t.draft.state !== 'sending') fields.draft = null;
-  if (!item.undo) Object.assign(fields, { state: 'done', unread: false, snoozeUntil: null });
+  // A forward does not use the draft and does not archive the conversation.
+  if (item.body.mode !== 'forward') {
+    if (t.draft && t.draft.state !== 'sending') fields.draft = null;
+    Object.assign(fields, { state: 'done', unread: false, snoozeUntil: null });
+  }
   if (!Object.keys(fields).length) return;
   const before = { state: t.state, unread: t.unread, snoozeUntil: t.snoozeUntil };
   try {
     const after = updateThread(person, t.id, fields, 'person');
-    if (!item.undo) await deps?.mirror?.(person, before, after);
+    // Send later archives in the real mailbox right away (in the background); an undo-window send mirrors once it goes out.
+    if (!item.undo) void Promise.resolve(deps?.mirror?.(person, before, after)).catch(() => {});
   } catch (e) {
     console.error(`[inbox-out] hold ${item.id}: ${(e as Error).message}`);
   }
 }
 
 /** The text of a send back in its conversation's compose (as the person's own draft), and the conversation back
- *  where it was (a send later had put it in Done). */
+ *  where it was (a reply send or send later had put it in Done). */
 async function giveBack(person: string | null, item: OutItem, error?: string) {
   if (item.kind !== 'reply' || !item.thread) return;
   const t = findThread(person, item.thread);
@@ -209,7 +212,10 @@ async function giveBack(person: string | null, item: OutItem, error?: string) {
   // outbox's failed list.
   const newer = !!error && !!t.draft && t.draft.state === 'ready' && t.draft.text !== item.body.text;
   if (item.body.mode !== 'forward' && item.body.text?.trim() && t.draft?.state !== 'sending' && !newer) fields.draft = item.body.text;
-  if (!item.undo && t.state === 'done' && !error) fields.state = item.before?.state && item.before.state !== 'done' ? item.before.state : 'needs';
+  if (item.body.mode !== 'forward' && t.state === 'done' && !error) {
+    fields.state = item.before?.state && item.before.state !== 'done' ? item.before.state : 'needs';
+    if (item.before?.snoozeUntil) fields.snoozeUntil = item.before.snoozeUntil;
+  }
   if (error) Object.assign(fields, { state: 'needs', unread: true, snoozeUntil: null });
   if (!Object.keys(fields).length) return;
   const before = { state: t.state, unread: t.unread, snoozeUntil: t.snoozeUntil };
@@ -217,7 +223,7 @@ async function giveBack(person: string | null, item: OutItem, error?: string) {
     let after = updateThread(person, t.id, fields, 'person');
     // A send that failed shows as the conversation's failed draft ("Not sent: …"), as after a Send that failed.
     if (error && fields.draft !== undefined) after = markSent(person, t.id, { error });
-    if (before.state === 'done' && after.state !== 'done') await deps?.mirror?.(person, before, after);
+    if ((!item.undo || error) && before.state === 'done' && after.state !== 'done') void Promise.resolve(deps?.mirror?.(person, before, after)).catch(() => {});
   } catch (e) {
     console.error(`[inbox-out] give back ${item.id}: ${(e as Error).message}`);
   }
@@ -254,7 +260,7 @@ export async function restoreSend(person: string | null, id: string): Promise<Ou
   item.sendAt = Math.max(item.sendAt, now);
   save(person, data);
   const t = item.thread ? findThread(person, item.thread) : undefined;
-  if (t) await holdThread(person, item, t);
+  if (t) holdThread(person, item, t);
   return item;
 }
 

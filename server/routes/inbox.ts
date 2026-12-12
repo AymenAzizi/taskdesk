@@ -315,6 +315,11 @@ export async function sendHeld(person: string | null, item: OutItem): Promise<Ou
     r.status !== 200 ? { ok: false, error: b.error ?? 'Could not send' } : b.draft?.state === 'failed' ? { ok: false, error: b.draft.error ?? 'Could not send', unsure: /^Not sure it went out/.test(b.draft.error ?? '') } : null;
   putBack();
   if (failed) return failed;
+  // An undo-window reply put the conversation in Done locally at Send without touching Gmail yet; mirror it now that it sent.
+  if (!forward && item.undo && item.before) {
+    const after = findThread(person, t.id);
+    if (after) void mirror(person, { state: item.before.state as InboxThread['state'], unread: item.before.unread, snoozeUntil: item.before.snoozeUntil ?? undefined }, after).catch(() => {});
+  }
   const mine = b.messages?.filter((m) => m.fromMe).at(-1);
   return { ok: true, messageId: mine?.id, url: mine?.url };
 }
@@ -472,7 +477,8 @@ export function register(router: Router) {
           const body = await readBody(req);
           const was = stateOf(findThread(person, id));
           const t = updateThread(person, id, body, by);
-          await mirror(person, was, t);
+          // Mirror to Gmail/Slack in the background so Archive, Later and Read/Unread return at once.
+          void mirror(person, was, t).catch(() => {});
           // Also when the thread was Done already (the sync puts a conversation the person answered last there): the click counts.
           if (by === 'person' && body.state === 'done') archiveSession(t);
           // Back from Done (or its undo): the session comes back too.

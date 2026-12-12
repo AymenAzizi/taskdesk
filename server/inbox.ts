@@ -446,7 +446,9 @@ export function requestSend(person: string | null, id: string, text?: unknown): 
   // Checked before the text is taken: a second Send (double click, another device) never sends twice.
   settleStaleSend(t);
   if (t.draft && sendingNow(t.draft)) throw new Error('It is being sent already');
+  const wasDone = t.state === 'done';
   if (typeof text === 'string' && text.trim()) setDraftOn(t, text, 'person');
+  if (wasDone) t.state = 'done';
   if (!t.draft?.text.trim()) throw new Error('There is no draft to send');
   t.draft.state = 'sending';
   t.draft.sendingAt = Date.now();

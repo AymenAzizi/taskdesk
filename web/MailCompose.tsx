@@ -109,7 +109,6 @@ export function MailCompose({ sources, filtered, flash, onSent }: { sources: Inb
   const tr = useT();
   const [draft, setDraft] = useState<MailDraft | null>(null);
   const [contacts, setContacts] = useState<Contact[]>([]);
-  const [posting, setPosting] = useState(false);
   const [unsure, setUnsure] = useState<string | null>(null);
   // Send timing (SendTiming.tsx): "Remind me if no reply" (⌘⇧H) and Send later (⌘⇧↵).
   const [remind, setRemind] = useState<Remind | null>(null);
@@ -153,7 +152,7 @@ export function MailCompose({ sources, filtered, flash, onSent }: { sources: Inb
   const discard = () => (keepDraft(null), setDraft(null), flash(tr("Draft discarded")));
   // ⌘↵ sends after the person's undo window, held on the service (Undo puts the draft back here); `at`: Send later.
   const send = (anyway = false, at?: number) => {
-    if (!draft || posting) return;
+    if (!draft) return;
     if (unsure && !anyway) return flash(tr("Check your Sent mail first: it may have gone out. Send anyway sends it again."));
     // One key per send attempt (`scope` in sendTimed): the service answers a repeat with the first answer and never
     // sends twice. After a send that may have left ("Not sure it went out") only "Send anyway" makes a new attempt.
@@ -166,21 +165,21 @@ export function MailCompose({ sources, filtered, flash, onSent }: { sources: Inb
       return flash(bad.bad ? tr("Not a mail address: {text}", { text: bad.bad }) : tr("Name who it goes to."));
     }
     if (!draft.text.trim() && !draft.subject.trim()) return flash(tr("Nothing to send: write a subject or a text.")), body.current?.focus();
-    setPosting(true);
     const clean = (v: string) => v.trim().replace(/,\s*$/, "");
     const who = clean(draft.to);
-    sendTimed({ kind: "compose", scope: COMPOSE_SCOPE, source: draft.source, body: { to: who, cc: clean(draft.cc), bcc: clean(draft.bcc), subject: draft.subject, text: draft.text }, sendAt: at, remind, what: tr("Sent {name}", { name: draft.subject.trim() ? `“${draft.subject.trim().slice(0, 40)}”` : who }), snapshot: { ...draft } }).then(
+    const source = draft.source;
+    const snap = { ...draft };
+    const rem = remind;
+    // Instant close: the toast tracks the send in the background; Undo or a failure brings the draft back.
+    keepDraft(null);
+    setDraft(null);
+    setRemind(null);
+    if (at) flash(tr("Scheduled for {when}", { when: whenAt(at) }), { undo: true });
+    sendTimed({ kind: "compose", scope: COMPOSE_SCOPE, source, body: { to: who, cc: clean(snap.cc), bcc: clean(snap.bcc), subject: snap.subject, text: snap.text }, sendAt: at, remind: rem, what: tr("Sent {name}", { name: snap.subject.trim() ? `“${snap.subject.trim().slice(0, 40)}”` : who }), snapshot: snap }).then(
       (r) => {
-        setPosting(false);
-        keepDraft(null);
-        setDraft(null);
-        setRemind(null);
-        if (r.item.state === "waiting" && !r.item.undo) flash(tr("Scheduled for {when}", { when: whenAt(r.item.sendAt) }), { undo: true });
-        else if (r.item.state === "sent") flash(tr("Sent to {who}", { who }));
         onSent?.(r.item.thread ?? null);
       },
       (e: Error & { unsure?: boolean; network?: boolean }) => {
-        setPosting(false);
         if (e.unsure || /^Not sure it went out/.test(e.message)) return setUnsure(e.message);
         // No answer: the service may have the send. The same key again returns it, never a second mail.
         if (e.network) return flash(e.message);
@@ -257,16 +256,16 @@ export function MailCompose({ sources, filtered, flash, onSent }: { sources: Inb
         {unsure ? (
           <>
             <span className="mc-unsure">{tr("Not sure it went out. Check your Sent mail before you send again.")}</span>
-            <Button variant="outline" size="sm" disabled={posting} onClick={() => send(true)}>
+            <Button variant="outline" size="sm" onClick={() => send(true)}>
               {tr("Send anyway")}
             </Button>
           </>
         ) : (
           <>
-            <Button busy={posting} variant="primary" size="sm" kbd="⌘↵" disabled={posting || !draft.source} onClick={() => send()}>
-              {posting ? tr("Sending…") : tr("Send")}
+            <Button variant="primary" size="sm" kbd="⌘↵" disabled={!draft.source} onClick={() => send()}>
+              {tr("Send")}
             </Button>
-            <IconButton size="sm" label={tr("Send later")} tip={tr("Send later · ⌘⇧↵")} disabled={posting || !draft.source} onClick={() => setLaterOpen(true)}>
+            <IconButton size="sm" label={tr("Send later")} tip={tr("Send later · ⌘⇧↵")} disabled={!draft.source} onClick={() => setLaterOpen(true)}>
               <I.clock />
             </IconButton>
             <RemindControl value={remind} onChange={setRemind} open={remindOpen} setOpen={setRemindOpen} keyHint="⌘⇧H" />

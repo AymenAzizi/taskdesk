@@ -3,7 +3,7 @@
 // puts its chat on the right). Taskdesk reads the channels itself (server/inboxsync.ts), no agent fills the list. Keys: J/K move, ↵ opens, E archive, H later, / search (inboxsearch.ts), Esc back; in a thread ↵ sends the draft,
 // R replies to the sender, ↵ replies to all, F forwards (like Superhuman), U marks it unread, A asks the agent about
 // the thread, J/K the next and previous thread. Mail shows as it looks (MailBody.tsx). The rules are in inbox-rules.ts.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { api, type InboxAuto, type InboxRemoteHit, type InboxSearchResult, type ProviderStatus } from "./api.ts";
 import { I, RowMark } from "./icons.tsx";
 import type { RowMark as RowMarkKind } from "./rowstatus.ts";
@@ -63,7 +63,7 @@ import { INBOX_ACT, INBOX_COMPOSE, queueAct, setInboxSel, takeAct, THREAD_ACTS, 
 import { addQuerySplit, canRemoveSplit, currentSplit, moveSplit, removeSplit, renameSplit, splitLabel, splitLists, splitsOf, stepSplit, type InboxSplit } from "./inboxsplits.ts";
 import { SnippetBox } from "./Snippets.tsx";
 import { addRecipients } from "./snippets.ts";
-import { INBOX_RESTORE, RemindControl, ScheduledView, sendTimed, takeRestore, ThreadTiming, TimePicker, useOutbox } from "./SendTiming.tsx";
+import { INBOX_RESTORE, RemindControl, ScheduledView, sendTimed, setRestoreThreadHook, takeRestore, ThreadTiming, TimePicker, useOutbox } from "./SendTiming.tsx";
 import { noReplyFirst, noReplyIds, type Remind } from "./sendlater.ts";
 
 /** A part that opens and closes (shadcn's Collapsible, instead of <details>): a quiet button with a chevron, and its
@@ -203,6 +203,37 @@ async function sessionOf(t: Pick<InboxThread, "id" | "task">): Promise<string> {
 }
 
 type Flash = (m: string, opts?: { undo?: boolean }) => void;
+/** Optimistically hidden threads (sent, archived, snoozed or trashed from the thread view): hidden on frame 0 until the
+ *  server's update changes their state/timestamp, or Undo/error brings them back. */
+type HiddenMark = { state: string; snoozeUntil: number | null; updatedAt: number };
+const hiddenThreads = new Map<string, HiddenMark>();
+const hiddenSubs = new Set<() => void>();
+const notifyHidden = () => hiddenSubs.forEach((f) => f());
+function hideThread(t: Pick<InboxThread, "id" | "state" | "snoozeUntil" | "updatedAt">) {
+  hiddenThreads.set(t.id, { state: t.state, snoozeUntil: t.snoozeUntil ?? null, updatedAt: t.updatedAt });
+  notifyHidden();
+}
+function unhideThread(id: string) {
+  if (!hiddenThreads.delete(id)) return;
+  notifyHidden();
+}
+function isThreadHidden(t: Pick<InboxThread, "id" | "state" | "snoozeUntil" | "updatedAt">): boolean {
+  const h = hiddenThreads.get(t.id);
+  if (!h) return false;
+  if (h.state === t.state && h.snoozeUntil === (t.snoozeUntil ?? null) && h.updatedAt === t.updatedAt) return true;
+  hiddenThreads.delete(t.id);
+  return false;
+}
+function useHiddenVersion(): number {
+  const [v, bump] = useReducer((x: number) => x + 1, 0);
+  useEffect(() => {
+    hiddenSubs.add(bump);
+    return () => void hiddenSubs.delete(bump);
+  }, []);
+  return v;
+}
+setRestoreThreadHook(unhideThread);
+
 /** Done and snooze are steps of the app's one undo history (undo.ts): Z puts the conversation back as it was, in the
  *  Inbox and in the mailbox (the same edit mirrors it), and goes back to it like Superhuman and a task's Archive:
  *  `back` opens it again (thread view) or puts the cursor on its row (list). Without a step, Z took back the action
@@ -496,6 +527,7 @@ export function InboxList(props: {
   // cursor is on the next row from the first frame. A failed call brings the row back.
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
+  const hiddenVer = useHiddenVersion();
   // The person's edits show at once; the service's list takes over once it has them (`mine` until then).
   const [mine, setMine] = useState<{ splits: InboxSplit[] | null; from: InboxSplit[] | null | undefined } | null>(null);
   const savedSplits = mine && mine.from === data?.splits ? mine.splits : data?.splits;
@@ -512,7 +544,7 @@ export function InboxList(props: {
       return next.size === g.size ? g : next;
     });
   }, [shownAll]);
-  const list = useMemo(() => shownAll.filter((t) => !gone.has(t.id)), [shownAll, gone]);
+  const list = useMemo(() => shownAll.filter((t) => !gone.has(t.id) && !isThreadHidden(t)), [shownAll, gone, hiddenVer]);
   // Keys and the cursor skip rows on their way out.
   const live = useMemo(() => list.filter((t) => !leaving.has(t.id)), [list, leaving]);
   const byId = useMemo(() => new Map(sources.map((s) => [s.id, s])), [sources]);
@@ -541,7 +573,8 @@ export function InboxList(props: {
       const call = () => putAway(t, ok, fields, back);
       // In a search the row stays (it still matches) and shows its new state once the Inbox is read again.
       if (keptQuery !== null) {
-        call().then(() => flash(ok, { undo: true }), (e: Error) => flash(e.message));
+        flash(ok, { undo: true });
+        call().catch((e: Error) => flash(e.message));
         return;
       }
       setCursor(neighbour(live, t.id));
@@ -555,17 +588,15 @@ export function InboxList(props: {
           return n;
         });
       }, ms);
-      call().then(
-        () => flash(ok, { undo: true }),
-        (e: Error) => {
-          setGone((g) => {
-            const n = new Set(g);
-            n.delete(t.id);
-            return n;
-          });
-          flash(e.message);
-        },
-      );
+      flash(ok, { undo: true });
+      call().catch((e: Error) => {
+        setGone((g) => {
+          const n = new Set(g);
+          n.delete(t.id);
+          return n;
+        });
+        flash(e.message);
+      });
     },
     [live, flash],
   );
@@ -698,7 +729,8 @@ export function InboxList(props: {
   const markRead = useCallback(
     (t: InboxThread, unread: boolean) => {
       const ok = unread ? tr("Marked unread") : tr("Marked read");
-      putAway(t, ok, { unread }).then(() => flash(ok, { undo: true }), (e: Error) => flash(e.message));
+      flash(ok, { undo: true });
+      putAway(t, ok, { unread }).catch((e: Error) => flash(e.message));
     },
     [flash, tr],
   );
@@ -1430,7 +1462,7 @@ export function InboxThreadPane(props: {
   const [draft, setDraft] = useState("");
   const [dirty, setDirty] = useState(false);
   const [snoozing, setSnoozing] = useState(false);
-  const [posting, setPosting] = useState(false);
+  const hiddenVer = useHiddenVersion();
   // Messages the person clicked open (folded ones), per thread.
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const [unfold, setUnfold] = useState(false);
@@ -1465,12 +1497,17 @@ export function InboxThreadPane(props: {
     const k = readKept<InboxView | "channels" | "scheduled">("inbox:view", "inbox");
     const s = readKept<string | null>("inbox:source", null);
     const src = s && data.sources.some((x) => x.id === s) ? s : null;
-    if (k !== "inbox" && k !== "channels" && k !== "scheduled") return viewThreads(data.threads, k, now, src);
-    // The Inbox: the split picked in the list (inboxsplits.ts).
-    const splits = splitsOf(data.splits, data.sources);
-    const lists = splitLists(data.threads, splits, data.sources, now, src);
-    return noReplyFirst(lists.get(currentSplit(splits, readKept<string | null>("inbox:split", null), lists).id) ?? [], outbox?.followups ?? []);
-  }, [data.threads, data.sources, data.splits, now, outbox]);
+    const raw =
+      k !== "inbox" && k !== "channels" && k !== "scheduled"
+        ? viewThreads(data.threads, k, now, src)
+        : (() => {
+            // The Inbox: the split picked in the list (inboxsplits.ts).
+            const splits = splitsOf(data.splits, data.sources);
+            const lists = splitLists(data.threads, splits, data.sources, now, src);
+            return noReplyFirst(lists.get(currentSplit(splits, readKept<string | null>("inbox:split", null), lists).id) ?? [], outbox?.followups ?? []);
+          })();
+    return raw.filter((x) => x.id === id || !isThreadHidden(x));
+  }, [data.threads, data.sources, data.splits, now, outbox, id, hiddenVer]);
   const source = data.sources.find((s) => s.id === (full ?? brief)?.source);
   const slackEmoji = useSlackEmoji(source?.channel === "slack");
 
@@ -1625,50 +1662,50 @@ export function InboxThreadPane(props: {
   // Z after Done or snooze comes back to this conversation, wherever the person went since (props.onOpen is App's go).
   const onOpen = props.onOpen;
   const reopen = useCallback((tid: string) => () => onOpen(tid), [onOpen]);
-  // Send (⌘↵) waits the person's undo window on the service; Send later (⌘⇧↵) waits until `at` (SendTiming.tsx).
+  // Send (⌘↵) and Send later (⌘⇧↵) feel instant like Archive: clear compose, advance to the next conversation on reply,
+  // and run the send in the background with the undo toast (SendTiming.tsx).
   const sendIt = useCallback((at?: number) => {
     if (!t) return;
-    const via = source ? channelName(source.channel) : tr("the channel");
     const name = quote(t.subject || who(t));
     const snapshot = { compose, text: draft, fwdText, remind, broadcast };
-    const done = (r: { item: { state: string; undo: boolean; sendAt: number }; thread?: InboxThread }, sent: string) => {
-      setPosting(false);
-      if (r.item.state === "waiting" && !r.item.undo) flash(tr("Scheduled for {when}", { when: whenAt(r.item.sendAt) }), { undo: true });
-      else if (r.item.state !== "waiting") flash(sent);
-      setCompose({ mode: "all" });
-      setBroadcast(false);
-      setRemind(null);
-    };
     if (compose.mode === "forward") {
       const to = (compose.to ?? "").trim();
       if (!to.includes("@")) return flash(tr("Name who to forward it to.")), toBox.current?.focus();
-      setPosting(true);
       // The message forwarded (as shown in the compose) and its attachments the person kept.
       const ms = threadOrder(full?.messages ?? t.messages);
       const of = (compose.msg && ms.find((m) => m.id === compose.msg)) || [...ms].reverse().find((m) => !m.fromMe) || ms.at(-1);
       const files = (of && mail?.get(of.id)?.files ? mail.get(of.id)!.files : []).map((_, i) => i).filter((i) => !compose.drop?.includes(i));
-      sendTimed({ kind: "reply", thread: t.id, scope: `reply:${t.id}`, body: { text: fwdText, mode: "forward", msg: of?.id, to, cc: compose.cc, files }, sendAt: at, remind, what: tr("Forwarded {name}", { name }), snapshot }).then(
-        (r) => (setFwdText(""), done(r, tr("Forwarded to {who}", { who: to }))),
-        (e: Error) => (setPosting(false), flash(e.message)),
+      const body = { text: fwdText, mode: "forward" as const, msg: of?.id, to, cc: compose.cc, files };
+      const rem = remind;
+      setFwdText("");
+      setCompose({ mode: "all" });
+      setBroadcast(false);
+      setRemind(null);
+      if (at) flash(tr("Scheduled for {when}", { when: whenAt(at) }), { undo: true });
+      sendTimed({ kind: "reply", thread: t.id, scope: `reply:${t.id}`, body, sendAt: at, remind: rem, what: tr("Forwarded {name}", { name }), snapshot }).catch(
+        (e: Error) => flash(e.message),
       );
       return;
     }
     const text = draft.trim();
     if (!text) return flash(tr("Nothing to send: write a reply or ask the agent for a draft."));
-    setDirty(false);
-    setPosting(true);
     const how = isMail ? { mode: compose.mode, msg: compose.msg, ...(compose.edited ? { to: compose.to, cc: compose.cc } : {}) } : isSlack && broadcast ? { broadcast: true } : {};
     // Slack: "@Name" of a known person goes out as a real mention, &, < and > escaped as Slack wants.
     const people = [...Object.entries(slack?.people ?? {}).map(([id, p]) => ({ id, name: p.name, full: p.full })), ...slackMembers.current];
-    sendTimed({ kind: "reply", thread: t.id, scope: `reply:${t.id}`, body: { text: isSlack ? toSlackText(text, people) : text, ...how }, sendAt: at, remind, what: tr("Sent {name}", { name }), snapshot }).then(
-      (r) => {
-        // Gmail and Slack answer with the result at once; other channels hand it to the agent ("sending").
-        done(r, r.thread?.draft?.state === "sending" ? tr("Sending via {via}…", { via }) : tr("Sent via {via}", { via }));
-        if (r.item.state === "waiting") setDraft("");
-      },
-      (e: Error) => (setPosting(false), setDirty(true), flash(tr("Not sent: {error}", { error: e.message }))),
+    const body = { text: isSlack ? toSlackText(text, people) : text, ...how };
+    const rem = remind;
+    setDirty(false);
+    setDraft("");
+    setCompose({ mode: "all" });
+    setBroadcast(false);
+    setRemind(null);
+    hideThread(t);
+    if (at) flash(tr("Scheduled for {when}", { when: whenAt(at) }), { undo: true });
+    sendTimed({ kind: "reply", thread: t.id, scope: `reply:${t.id}`, body, sendAt: at, remind: rem, what: tr("Sent {name}", { name }), snapshot }).catch(
+      (e: Error) => (unhideThread(t.id), flash(tr("Not sent: {error}", { error: e.message }))),
     );
-  }, [t, draft, source, flash, tr, compose, fwdText, isMail, full, mail, isSlack, broadcast, slack, remind]);
+    goNext();
+  }, [t, draft, flash, tr, compose, fwdText, isMail, full, mail, isSlack, broadcast, slack, remind, goNext]);
   const saveDraft = useCallback(() => {
     if (!t || !dirty) return;
     const old = t.draft?.text ?? null;
@@ -1678,7 +1715,9 @@ export function InboxThreadPane(props: {
   }, [t, dirty, draft, flash, tr]);
   const done = useCallback(() => {
     if (!t) return;
-    putAway(t, tr("Archived"), { state: "done", unread: false }, reopen(t.id)).then(() => flash(tr("Archived"), { undo: true }), (e: Error) => flash(e.message));
+    hideThread(t);
+    flash(tr("Archived"), { undo: true });
+    putAway(t, tr("Archived"), { state: "done", unread: false }, () => (unhideThread(t.id), reopen(t.id)())).catch((e: Error) => (unhideThread(t.id), flash(e.message)));
     goNext();
   }, [t, flash, goNext, reopen, tr]);
   // A: put the cursor into this conversation's own session (on the right), made when it has none yet.
@@ -1718,8 +1757,8 @@ export function InboxThreadPane(props: {
       });
     set(on);
     const name = quote(t.subject || who(t));
-    undoable(on ? tr("Starred {name}", { name }) : tr("Unstarred {name}", { name }), () => api.inboxGmail(t.id, on ? "star" : "unstar"), () => (set(!on), api.inboxGmail(t.id, on ? "unstar" : "star"))).then(
-      () => flash(on ? tr("Starred") : tr("Star removed"), { undo: true }),
+    flash(on ? tr("Starred") : tr("Star removed"), { undo: true });
+    undoable(on ? tr("Starred {name}", { name }) : tr("Unstarred {name}", { name }), () => api.inboxGmail(t.id, on ? "star" : "unstar"), () => (set(!on), api.inboxGmail(t.id, on ? "unstar" : "star"))).catch(
       (e: Error) => (set(!on), flash(e.message)),
     );
   }, [t, labels, flash, tr]);
@@ -1727,12 +1766,14 @@ export function InboxThreadPane(props: {
   const trash = useCallback(() => {
     if (!t) return;
     const before = { state: t.state, unread: t.unread, snoozeUntil: t.snoozeUntil ?? null };
-    const back = reopen(t.id);
+    const back = () => (unhideThread(t.id), reopen(t.id)());
+    hideThread(t);
+    flash(tr("Moved to the trash"), { undo: true });
     undoable(
       tr("Moved {name} to the trash", { name: quote(t.subject || who(t)) }),
-      () => api.inboxGmail(t.id, "trash").then(() => api.inboxEditThread(t.id, { state: "done", unread: false })),
-      () => (back(), api.inboxGmail(t.id, "untrash").then(() => api.inboxEditThread(t.id, before))),
-    ).then(() => flash(tr("Moved to the trash"), { undo: true }), (e: Error) => flash(e.message));
+      () => Promise.all([api.inboxEditThread(t.id, { state: "done", unread: false }), api.inboxGmail(t.id, "trash")]),
+      () => (back(), Promise.all([api.inboxEditThread(t.id, before), api.inboxGmail(t.id, "untrash")])),
+    ).catch((e: Error) => (unhideThread(t.id), flash(e.message)));
     goNext();
   }, [t, flash, goNext, reopen, tr]);
   // L: one label on or off, in Gmail at once.
@@ -1762,7 +1803,8 @@ export function InboxThreadPane(props: {
   }, [t]);
   const markUnread = useCallback(() => {
     if (!t) return;
-    putAway(t, tr("Marked unread"), { unread: true }, reopen(t.id)).then(() => flash(tr("Marked unread"), { undo: true }), (e: Error) => flash(e.message));
+    flash(tr("Marked unread"), { undo: true });
+    putAway(t, tr("Marked unread"), { unread: true }, reopen(t.id)).catch((e: Error) => flash(e.message));
     props.onBack();
   }, [t, flash, reopen, props, tr]);
   const researchNow = useCallback(() => {
@@ -1899,7 +1941,7 @@ export function InboxThreadPane(props: {
   const fold = dm ? focusDm(shown, unfold) : foldThread(shown, chat, opened, unfold);
   // A Slack DM: the reply goes into the thread of the newest message from the other side.
   const target = dm ? slackDmTarget(shown) : undefined;
-  const sending = posting || t.draft?.state === "sending";
+  const sending = t.draft?.state === "sending";
   const openIds = (ids: string[]) => setOpened((o) => new Set([...o, ...ids]));
   const toWho = (() => {
     if (target) return tr("Reply in the thread of {who}'s message · {when}", { who: target.from, when: timeFull(target.at, now) });
@@ -2105,13 +2147,16 @@ export function InboxThreadPane(props: {
           onPick={(until) => {
             setSnoozing(false);
             const said = snoozedSaid(until);
-            putAway(t, said, { snoozeUntil: until }, reopen(t.id)).then(() => flash(said, { undo: true }), (e: Error) => flash(e.message));
+            hideThread(t);
+            flash(said, { undo: true });
+            putAway(t, said, { snoozeUntil: until }, () => (unhideThread(t.id), reopen(t.id)())).catch((e: Error) => (unhideThread(t.id), flash(e.message)));
             goNext();
           }}
           onClear={() => {
             setSnoozing(false);
             const said = unsnoozedSaid();
-            putAway(t, said, { snoozeUntil: null }, reopen(t.id)).then(() => flash(said, { undo: true }), (e: Error) => flash(e.message));
+            flash(said, { undo: true });
+            putAway(t, said, { snoozeUntil: null }, reopen(t.id)).catch((e: Error) => flash(e.message));
           }}
           onClose={() => setSnoozing(false)}
         />
@@ -2236,7 +2281,7 @@ export function InboxThreadPane(props: {
           )}
           {fwd ? (
             <>
-              <Textarea bare ref={box} aria-label={tr("Add a note (optional)")} value={fwdText} disabled={posting} placeholder={tr("Add a note (optional)")} onChange={(e) => setFwdText(e.target.value)} rows={Math.min(12, Math.max(2, fwdText.split("\n").length + 1))} />
+              <Textarea bare ref={box} aria-label={tr("Add a note (optional)")} value={fwdText} placeholder={tr("Add a note (optional)")} onChange={(e) => setFwdText(e.target.value)} rows={Math.min(12, Math.max(2, fwdText.split("\n").length + 1))} />
               {answered && (
                 <div className="ib-fwd-of muted">
                   <I.mailForward /> {tr("Forwarded message from {who} · {when}", { who: nameOf(answered), when: timeFull(answered.at, now) })}
@@ -2288,9 +2333,9 @@ export function InboxThreadPane(props: {
             />
           )}
           <div className="ib-draft-acts">
-            <Button busy={fwd ? posting : sending} variant="primary" size="sm" disabled={fwd ? posting || !cTo.includes("@") : sending || !draft.trim()} onClick={() => sendIt()} tip={tr("Send · ⌘↵")} kbd="⌘↵">
-              {fwd ? (posting ? tr("Sending…") : tr("Forward##mail")) : sending ? tr("Sending…") : t.draft?.state === "failed" ? tr("Send again") : tr("Send")}</Button>
-            <IconButton size="sm" label={tr("Send later")} tip={tr("Send later · ⌘⇧↵")} disabled={fwd ? posting || !cTo.includes("@") : sending || !draft.trim()} onClick={() => setLaterOpen(true)}>
+            <Button busy={!fwd && sending} variant="primary" size="sm" disabled={fwd ? !cTo.includes("@") : sending || !draft.trim()} onClick={() => sendIt()} tip={tr("Send · ⌘↵")} kbd="⌘↵">
+              {fwd ? tr("Forward##mail") : sending ? tr("Sending…") : t.draft?.state === "failed" ? tr("Send again") : tr("Send")}</Button>
+            <IconButton size="sm" label={tr("Send later")} tip={tr("Send later · ⌘⇧↵")} disabled={fwd ? !cTo.includes("@") : sending || !draft.trim()} onClick={() => setLaterOpen(true)}>
               <I.clock />
             </IconButton>
             <RemindControl value={remind} onChange={setRemind} open={remindOpen} setOpen={setRemindOpen} keyHint="⇧H" />
