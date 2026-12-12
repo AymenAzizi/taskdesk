@@ -1,4 +1,5 @@
 // This machine: the setup check, folders, disk/memory/CPU and "Let an agent fix it", keep awake, the build, terminals, dictation.
+import type http from 'node:http';
 import { cleanEnv } from '../env.ts';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -16,6 +17,8 @@ import { modelsReady } from '../modelready.ts';
 import { claudeInstalled } from '../claudebin.ts';
 import { activeAccount, chromeProfiles, cliLogin, connections, hasKit } from '../accounts.ts';
 import { broadcast, createTask, getEvents, getTask, listTasks } from '../store.ts';
+import { PIC_HEADER, avatarState, avatarUrl, noteSsoPicture, setUpload, useSsoPicture, withAvatars } from '../avatars.ts';
+import { viaUnixSocket } from '../identity.ts';
 import { readRoutes, routeOutcomes } from '../routelog.ts';
 import { boxDraftOf, cleanup, dictationStatus, finishText, guessLanguage, transcribe } from '../dictate.ts';
 import { applySnippets, spokenMarks } from '../dictformat.ts';
@@ -38,7 +41,7 @@ import { hasVaults } from '../sitelogins.ts';
 import { incognitoAvailable } from '../incognito.ts';
 import { whatsappAvailable } from '../whatsapp.ts';
 import type { Ctx } from '../ctx.ts';
-import { ctxPerson, insideHome, isAdmin, personHome, trackTerminal } from '../authz.ts';
+import { actingPerson, ctxPerson, insideHome, isAdmin, personHome, trackTerminal } from '../authz.ts';
 import { isMultiplayer, listPeople, publicPeople, renamePerson, type Person } from '../people.ts';
 import { runAs } from '../runas.ts';
 import { origin, sendAs } from './tasks.ts';
@@ -336,11 +339,35 @@ export function register(router: Router) {
       // addsAccounts: the app (also the phone) adds Claude accounts and provider keys through the API here (a single
       // computer, or a shared server); a single-user server takes them in its env file.
       if (!p) return json(res, 200, { person: null, name: userName(), multiplayer: false, addsAccounts: !isServer() || isMultiplayer(), workingChip: getSettings().workingChip, voice: getSettings().voice, language: getSettings().language, caps: capsFor(ctx) });
-      return json(res, 200, { person: p.id, name: p.name, admin: p.admin, multiplayer: true, addsAccounts: true, people: publicPeople(), incognito: incognitoAvailable(), workingChip: getSettings().workingChip, voice: getSettings().voice, language: getSettings().language, caps: capsFor(ctx) });
+      // The picture of the person's sign-in account, as `tailscale serve` names it (trusted like the login header: only
+      // on serve's socket, only once): kept as a copy in the background; everyone's apps load the people again then.
+      const pic = viaUnixSocket(req) ? singleHeader(req, PIC_HEADER) : null;
+      if (pic) void noteSsoPicture(p.id, pic).then((changed) => changed && broadcast({ type: 'me' }));
+      return json(res, 200, { person: p.id, name: p.name, admin: p.admin, avatar: avatarUrl(p.id), multiplayer: true, addsAccounts: true, people: withAvatars(publicPeople()), incognito: incognitoAvailable(), workingChip: getSettings().workingChip, voice: getSettings().voice, language: getSettings().language, caps: capsFor(ctx) });
     }
     // Multiplayer: who is on this Taskdesk (names and colors for owners and authors); single-user: nobody.
     if (parts[1] === 'people' && parts.length === 2 && method === 'GET') {
-      return json(res, 200, isMultiplayer() ? listPeople().map((p) => ({ id: p.id, name: p.name, ...(p.color ? { color: p.color } : {}) })) : []);
+      return json(res, 200, isMultiplayer() ? withAvatars(listPeople().map((p) => ({ id: p.id, name: p.name, ...(p.color ? { color: p.color } : {}) }))) : []);
+    }
+    // The person's own profile picture: GET what is set, POST {data: base64 image} to upload, {mode: 'sso'} to
+    // go back to the sign-in account's picture. Without either picture the apps draw the initial. Like the name, never an agent's: it is how people see each other.
+    if (parts[1] === 'profile-picture' && parts.length === 2) {
+      if (!isMultiplayer()) return json(res, 404, { error: 'A shared server only.' });
+      const me = ctxPerson(ctx);
+      if (!me) return json(res, 403, { error: 'You are not a person of this server.' });
+      if (method === 'GET') return json(res, 200, avatarState(me.id));
+      if (method !== 'POST') return false;
+      if (ctx.actor.kind === 'agent' || ctx.via || !actingPerson(ctx)) return json(res, 403, { error: 'Only the person changes their profile picture.' });
+      const body = await readBody(req, 2 * 1024 * 1024);
+      try {
+        if (typeof body.data === 'string') setUpload(me.id, Buffer.from(body.data.replace(/^data:[^,]*,/, ''), 'base64'));
+        else if (body.mode === 'sso') await useSsoPicture(me.id);
+        else return json(res, 400, { error: 'data or mode sso is needed.' });
+      } catch (e) {
+        return json(res, 400, { error: (e as Error).message });
+      }
+      broadcast({ type: 'me' });
+      return json(res, 200, avatarState(me.id));
     }
     // An admin renames another person (POST /api/people/<id> {name}); everyone renames only themselves (POST /api/settings
     // {name}). Never an agent: names are how people see each other.
@@ -444,4 +471,16 @@ function uiBuild(): string {
   } catch {
     return '0'; // not built
   }
+}
+
+/** The value of exactly one header of this name, or null (missing, sent twice, or empty). */
+function singleHeader(req: http.IncomingMessage, name: string): string | null {
+  let value: string | null = null;
+  let count = 0;
+  for (let i = 0; i + 1 < req.rawHeaders.length; i += 2) {
+    if (req.rawHeaders[i].toLowerCase() !== name) continue;
+    count++;
+    value = req.rawHeaders[i + 1];
+  }
+  return count === 1 && value?.trim() ? value.trim() : null;
 }

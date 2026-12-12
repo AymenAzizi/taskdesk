@@ -10,6 +10,7 @@
 // Tailscale login (identity.ts); anything else gets 403. Only /mcp stays on 127.0.0.1, with a token per task (authz.ts).
 // What a person may do to a task is in authz.ts.
 // First: on a Mac without Apple's Command Line Tools, no module may reach /usr/bin/git (its install dialog).
+import { AVATAR_PATH, serveAvatar } from './avatars.ts';
 import './cltshim.ts';
 import { startOpenModelRefresh } from './openmodels.ts';
 import { handleMacUpgrade } from './macchannel.ts';
@@ -277,6 +278,16 @@ const onRequest: http.RequestListener = (req, res) => {
       return;
     }
     void serveMailImage(ctx.person, req, res, url.pathname).catch(() => res.headersSent || res.writeHead(502).end());
+    return;
+  }
+  if (url.pathname.startsWith(AVATAR_PATH) && req.method === 'GET') {
+    // A person's profile picture (avatars.ts): an <img> cannot send the x-taskdesk header, so the Host check and a
+    // person of this server (ctx above) are the key. Pictures are not secret among the people of the server.
+    if (!allowedHost(req) || !isMultiplayer()) {
+      res.writeHead(isMultiplayer() ? 403 : 404).end();
+      return;
+    }
+    serveAvatar(res, url.pathname);
     return;
   }
   if (url.pathname === '/media') {

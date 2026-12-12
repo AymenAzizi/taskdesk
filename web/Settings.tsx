@@ -3,8 +3,10 @@
 // (accounts, connectors, Your Mac, places, iPhone pairing, Taskdesk Chrome), drawn inside <Embedded> so they keep
 // their own state and calls; App passes them in `panes`. The small switches live here and call App's toggles.
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { useT } from "./i18n.ts";
-import { api } from "./api.ts";
+import { t as tt, useT } from "./i18n.ts";
+import { api, type ProfilePicture } from "./api.ts";
+import { Avatar } from "./Team.tsx";
+import { myId } from "./team.ts";
 import { forgetLinkChoice, linkChoice, rememberLinkChoice, type LinkHow } from "./links.ts";
 import { canNotify } from "./notify.ts";
 import { ensureWebPush, stopWebPush, webPushPossible } from "./webpush.ts";
@@ -559,6 +561,68 @@ export function WebPushRow() {
 }
 
 /** The name agents use for you: each person's own (on a shared server it is saved in the team list, people.json). */
+/** Make a picture square and small (256 px, cut from the middle) before it goes to the server. */
+export async function squarePicture(file: File, size = 256): Promise<string> {
+  const bmp = await createImageBitmap(file);
+  const side = Math.min(bmp.width, bmp.height);
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const g = canvas.getContext("2d");
+  if (!g) throw new Error(tt("This browser cannot read the picture."));
+  g.imageSmoothingQuality = "high";
+  g.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, size, size);
+  bmp.close();
+  const webp = canvas.toDataURL("image/webp", 0.9);
+  return webp.startsWith("data:image/webp") ? webp : canvas.toDataURL("image/png");
+}
+
+/** Shared server: the person's profile picture (server/avatars.ts): the sign-in account's picture, one of their own,
+ *  or the initial. Everyone sees it next to the person's tasks and messages. */
+export function ProfilePictureField({ onSaved }: { onSaved: (m: string) => void }) {
+  const tr = useT();
+  const [pic, setPic] = useState<ProfilePicture | null>(null);
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    api.profilePicture().then(setPic).catch(() => setPic({ mode: "initials", sso: false }));
+  }, []);
+  const save = async (body: Parameters<typeof api.setProfilePicture>[0], done: string) => {
+    setBusy(true);
+    try {
+      setPic(await api.setProfilePicture(body));
+      onSaved(done);
+    } catch (e) {
+      onSaved((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const upload = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      await save({ data: await squarePicture(file) }, tr("Profile picture saved"));
+    } catch (e) {
+      onSaved((e as Error).message || tr("Not a picture"));
+    }
+  };
+  return (
+    <SetRow label={tr("Profile picture")} tip={tr("Everyone on this server sees it next to your tasks and messages. Without a picture they see your initial.")}>
+      <span className="pp-now">
+        <Avatar person={myId()} size={28} />
+      </span>
+      <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={(e) => void upload(e.target.files?.[0]).finally(() => (e.target.value = ""))} />
+      <Button size="sm" variant="outline" disabled={busy || !pic} onClick={() => fileRef.current?.click()} tip={tr("Choose a picture from this device")}>
+        {tr("Upload…")}
+      </Button>
+      {pic?.sso && pic.mode !== "sso" && (
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void save({ mode: "sso" }, tr("Using the picture of your sign-in account"))} tip={tr("The picture of the account you sign in with (Google or GitHub)")}>
+          {tr("Use account picture")}
+        </Button>
+      )}
+    </SetRow>
+  );
+}
+
 export function NameField({ onSaved }: { onSaved: (m: string) => void }) {
   const tr = useT();
   const [name, setName] = useState<string | null>(null);

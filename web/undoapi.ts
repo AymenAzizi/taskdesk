@@ -269,6 +269,8 @@ export const NO_STEP = [
   "openClaude", "browserTicket", "macBrowserOpen", "checkLogin", "accountCheck", "addAccountStatus", "retryVoice", "cancelVoice",
   // The tour's answers: each step has its own Back in the tour.
   "onboardingStep",
+  // The profile picture (Settings › General): the row itself is the way back (Use initials, Use account picture, Upload…).
+  "setProfilePicture",
   // A dev server (web/devservers.ts): starting it again is its own undo; nothing of the person's data changes.
   "devServerStart", "devServerRestart", "devServerStop",
   // The desktop app reports its own version (Settings › General › Versions); nothing the person changed.

@@ -17,6 +17,8 @@ import type { AutoDraft, InboxSource, InboxThread } from './inbox-rules.ts';
 import type { CareReports, CareStatus } from './care.ts';
 
 /** A published page (server/publish.ts): one public link, its versions each with their own. */
+/** `mode`: what shows; `sso`: a picture of the sign-in account is known; `url`: the picture's address, if any. */
+export type ProfilePicture = { mode: 'sso' | 'upload' | 'initials'; sso: boolean; url?: string };
 export type PublishedPage = { key: string; title: string; at: number; url: string; versions: { n: number; at: number; event: string; url: string }[] };
 
 /** One of my devices on the Taskdesk network (server/mesh.ts). */
@@ -1003,6 +1005,9 @@ const rawApi = {
   macBrowserShare: (on: boolean) => call<MacBrowserStatus>('POST', '/api/macbrowser/share', { on }),
   /** Who I am; multiplayer: the people of this server too. */
   me: () => call<import('./team.ts').Me>('GET', '/api/me'),
+  /** The person's own profile picture on a shared server (server/avatars.ts). */
+  profilePicture: () => call<ProfilePicture>('GET', '/api/profile-picture'),
+  setProfilePicture: (body: { data: string } | { mode: 'sso' }) => call<ProfilePicture>('POST', '/api/profile-picture', body),
   // Multiplayer: my own connectors and keys (my taskdesk on the server).
   kitConnectors: () => call<{ connectors: KitConnector[] }>('GET', '/api/connectors/list'),
   kitSearch: (q: string) => call<{ results: KitSearchHit[] }>('GET', `/api/connectors/search?q=${encodeURIComponent(q)}`),

@@ -57,6 +57,7 @@ const SECTION_WORDS: Partial<Record<SettingsId, string>> = {
 export const SETTINGS_INDEX: SettingsEntry[] = [
   // General
   { section: "general", label: "Your name", words: "name call me", only: ["single"] }, // i18n-ignore
+  { section: "general", label: "Profile picture", words: "avatar photo picture image initials google account face", only: ["mp"] }, // i18n-ignore
   { section: "general", label: "Signed in as", words: "account user who am i admin", only: ["mp"] }, // i18n-ignore
   { section: "general", label: "Keep the computer awake while tasks work", words: "sleep awake caffeinate lid closed battery", only: ["mac"] }, // i18n-ignore
   { section: "general", label: "Also while the server runs tasks here", words: "keep awake sleep server sessions commands lid", only: ["mac"] }, // i18n-ignore

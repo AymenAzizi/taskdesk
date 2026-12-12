@@ -5,8 +5,9 @@ import type { ChatEvent, KitConnector, Task } from './api.ts';
 import { inBotTeam, needsPerson, viewOf, type PeopleTask, type ViewTask } from './view.ts';
 import { t as tr } from './i18n.ts';
 
-export type PersonInfo = { id: string; name: string; color?: string; admin: boolean };
-export type Me = { person: string | null; name?: string; admin?: boolean; multiplayer: boolean; people?: PersonInfo[]; workingChip?: boolean };
+/** `avatar`: the address of the person's profile picture (server/avatars.ts), when they have one; else the initial. */
+export type PersonInfo = { id: string; name: string; color?: string; admin: boolean; avatar?: string };
+export type Me = { person: string | null; name?: string; admin?: boolean; avatar?: string; multiplayer: boolean; people?: PersonInfo[]; workingChip?: boolean };
 
 const SINGLE: Me = { person: null, multiplayer: false };
 let me: Me = SINGLE;
@@ -21,6 +22,8 @@ export const myId = () => me.person;
 export const amAdmin = () => !me.multiplayer || me.admin === true;
 
 export const personOf = (id: string | null | undefined): PersonInfo | undefined => (id ? me.people?.find((p) => p.id === id) : undefined);
+/** The address of a person's profile picture, or undefined (draw the initial). */
+export const personAvatar = (id: string | null | undefined): string | undefined => personOf(id)?.avatar;
 export const personName = (id: string | null | undefined): string => (id ? (personOf(id)?.name ?? id) : 'the admin');
 
 // A calm colour per person when people.json gives none (stable for the id).
