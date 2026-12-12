@@ -214,7 +214,7 @@ export function PlacesDialog({ task, onClose, onDone }: { task?: Task | null; on
             <I.refresh /> {tr("Refresh")}
           </Button>
           {admin && !adding && (
-            <Button variant="primary" size="sm" onClick={() => setAdding(true)} tip={tr("A machine you reach with SSH (key login), with Claude Code installed and signed in · A")}>
+            <Button variant="primary" size="sm" onClick={() => setAdding(true)} tip={tr("A machine you reach with SSH (key login), with an AI CLI installed and signed in · A")}>
               <I.plus /> {tr("Add")}
             </Button>
           )}

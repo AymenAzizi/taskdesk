@@ -60,7 +60,7 @@ const ONLY: Record<OwnerAction, string> = {
   place: 'Only {name} can move this task.',
   command: 'Only {name} can run commands of this task.',
   terminal: 'Only {name} can open a terminal of this task.',
-  'open-claude': 'Only {name} can open this task in Claude Code.',
+  'open-claude': 'Only {name} can open this task in the CLI.',
   browser: 'Only {name} can use the browser of this task.',
 };
 

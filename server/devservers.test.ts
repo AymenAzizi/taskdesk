@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { devScript, devUnit, devUrl, parseLaunch, safeRel, shq } from './devservers.ts';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { devScript, devUnit, devUrl, parseLaunch, readLaunch, safeRel, shq } from './devservers.ts';
 
 test('parseLaunch reads the configurations', () => {
   const r = parseLaunch(JSON.stringify({
@@ -75,4 +78,22 @@ test('devUrl: the config url, else the tailnet name, else localhost', () => {
   assert.equal(devUrl(c, 5774, null), 'http://localhost:5774');
   assert.equal(devUrl({ ...c, url: 'http://app.example.com:5774/x' }, 5775, null), 'http://app.example.com:5775/x');
   assert.equal(devUrl({ ...c, port: undefined }, undefined, null), null);
+});
+
+test('readLaunch prefers .taskdesk/launch.json and falls back to .claude/launch.json', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'td-launch-'));
+  try {
+    const task = { id: 't1', cwd: tmp, place: undefined } as Parameters<typeof readLaunch>[0];
+    assert.equal(await readLaunch(task), null);
+    fs.mkdirSync(path.join(tmp, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, '.claude', 'launch.json'), JSON.stringify({ configurations: [{ name: 'legacy', runtimeExecutable: 'node', port: 5780 }] }));
+    const fb = await readLaunch(task);
+    assert.deepEqual(fb?.configs.map((c) => c.name), ['legacy']);
+    fs.mkdirSync(path.join(tmp, '.taskdesk'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, '.taskdesk', 'launch.json'), JSON.stringify({ configurations: [{ name: 'primary', runtimeExecutable: 'node', port: 5781 }] }));
+    const prim = await readLaunch(task);
+    assert.deepEqual(prim?.configs.map((c) => c.name), ['primary']);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

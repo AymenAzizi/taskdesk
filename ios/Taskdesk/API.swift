@@ -34,9 +34,10 @@ struct TaskItem: Codable, Identifiable, Equatable {
         guard let m = model, !m.isEmpty else { return nil }
         let names = ["opus": "Opus 5.5", "sonnet": "Sonnet 5.5", "haiku": "Haiku 5.5", "claude-fable-5-2": "Fable 5.2", "auto": "Automatic"]
         let name = names[m] ?? String(m.split(separator: "/").last ?? Substring(m))
-        if let p = provider, p != "claude" { return "\(name) · \(p == "openrouter" ? "OpenRouter" : p)" }
-        if let r = route { return r.pick == "pending" ? "Automatic · picking…" : "\(name) · Auto" }
-        return name
+        let provNames = ["openrouter": "OpenRouter", "codex": "Codex", "antigravity": "Antigravity"]
+        let base = (provider != nil && provider != "claude") ? "\(name) · \(provNames[provider!] ?? provider!)" : name
+        if let r = route { return r.pick == "pending" ? "Automatic · picking…" : "\(base) · Auto" }
+        return base
     }
     var status: String // working | input | archived
     var busy: Bool

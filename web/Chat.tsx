@@ -42,7 +42,7 @@ import { widgetVersions } from "./widget.ts";
 import { appPage, linkChoice, openLink, openLinkAs, previewLink } from "./links.ts";
 import { LinkChoicePopup } from "./LinkChoice.tsx";
 import { Lightbox, isVideo, mediaSrc } from "./Lightbox.tsx";
-import { providerCan, useModels } from "./Models.tsx";
+import { providerCan, providerCliName, useModels } from "./Models.tsx";
 import { creditBalance, creditFallbacks, freeFallbacks } from "./defaultModel.ts";
 import { Md, ago, duration, kTok, tildify } from "./md.tsx";
 import { MacCmd, NotRun, SiteLoginRequests } from "./Mac.tsx";
@@ -1318,8 +1318,10 @@ export function CopyBtn({ text, tip = "Copy" }: { text: string; tip?: string }) 
 
 type UserEv = Ev<"user">;
 const isPersonMsg = (e: ChatEvent): e is UserEv => e.kind === "user" && e.by === "person" && !e.hidden;
-/** A message I can rewind to: Claude Code knows it (it has a uuid and the agent read it), and the task is mine. */
-export const canRewind = (task: Task, e: ChatEvent): e is UserEv => isPersonMsg(e) && !e.hidden && !e.queued && isMine(task) && (!!e.uuid || (!!e.codexPosition?.turnId && e.codexPosition.threadId === task.sessionId));
+/** A message I can rewind to: Claude Code uses its uuid checkpoint; other engines rewind conversation history. */
+export const canRewind = (task: Task, e: ChatEvent): e is UserEv =>
+  isPersonMsg(e) && !e.hidden && !e.queued && !e.local && isMine(task) &&
+  (!!e.uuid || (!!task.provider && task.provider !== "claude") || (!!e.codexPosition?.turnId && e.codexPosition.threadId === task.sessionId));
 
 /** The text of a person's message without the attachment list. */
 const bodyOf = (text: string) => splitPicks(splitAttachments(text).body).body || text;
@@ -2752,11 +2754,13 @@ export function Chat(props: {
                 off: !canDo(task, task.status === "archived" ? "unarchive" : "archive"),
               },
               { icon: I.panel, label: props.panelOpen ? tr("Hide details") : tr("Details: folder, model, files"), keys: "⌘\\", run: props.onTogglePanel },
-              // An incognito task has no folder on the server: no terminal, no Claude Code TUI (server/incognito.ts).
+              // An incognito task has no folder on the server: no terminal, no CLI TUI (server/incognito.ts).
               ...(!task.incognito
                 ? [
                     { icon: I.terminal, label: tr("Terminal in the task folder"), keys: "T", run: props.onShell, off: !canDo(task, "terminal") },
-                    { icon: I.code, label: tr("Open in Claude Code"), hint: tr("stops the background run"), run: props.onOpenClaude, off: !canDo(task, "open-claude") },
+                    ...(providerCliName(task.provider)
+                      ? [{ icon: I.code, label: tr("Open in {cli}", { cli: providerCliName(task.provider)! }), hint: tr("stops the background run"), run: props.onOpenClaude, off: !canDo(task, "open-claude") }]
+                      : []),
                   ]
                 : []),
               ...(props.onServerBrowser ? [{ icon: I.globe, label: tr("Server browser"), keys: "⇧B", run: props.onServerBrowser }] : []),

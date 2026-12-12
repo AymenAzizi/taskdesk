@@ -373,7 +373,7 @@ export const DE_SETTINGS: Record<string, string> = {
   "Places": "Orte",
   "Check the places again · R": "Orte erneut prüfen · R",
   "Refresh": "Aktualisieren",
-  "A machine you reach with SSH (key login), with Claude Code installed and signed in · A": "Ein Rechner, den du per SSH erreichst (Schlüssel-Login), mit installiertem und angemeldetem Claude Code · A",
+  "A machine you reach with SSH (key login), with an AI CLI installed and signed in · A": "Ein Rechner, den du per SSH erreichst (Schlüssel-Login), mit installierter und angemeldeter KI-CLI · A",
   "Add": "Hinzufügen",
   "Where new tasks run": "Wo neue Aufgaben laufen",
   "A move starts a new session there with a handover of the chat; only pushed work is there": "Ein Umzug startet dort eine neue Sitzung mit einer Übergabe des Chats; dort ist nur gepushte Arbeit",

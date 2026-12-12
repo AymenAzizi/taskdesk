@@ -237,6 +237,8 @@ export type Sink = {
   tool: (callId: string, ev: ToolEv, done: boolean) => void;
   context: (used: number, capacity: number) => void;
   title?: (title: string) => void;
+  commands?: (cmds: { name: string; description: string; argumentHint?: string }[]) => void;
+  subagent?: (id: string, info: { description: string; type?: string; status: 'running' | 'completed' | 'failed' }) => void;
 };
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -330,6 +332,15 @@ export class Updates {
       }
       case 'tool_call':
       case 'tool_call_update': {
+        const name = str(u.name);
+        if (name === 'invoke_subagent' && this.sink.subagent) {
+          const input = ((u.rawInput ?? u.args ?? {}) as Record<string, unknown>) || {};
+          const status = str(u.status);
+          const state = status === 'failed' ? 'failed' : status === 'completed' ? 'completed' : 'running';
+          const desc = oneLine(str(input.Role) || str(input.Prompt) || str(u.title) || 'Subagent');
+          const type = str(input.TypeName) || undefined;
+          this.sink.subagent(str(u.toolCallId) || `sub-${Date.now()}`, { description: desc, type, status: state });
+        }
         const ev = toolEvent(u, this.servers);
         if (!ev) return;
         this.flush();
@@ -351,6 +362,19 @@ export class Updates {
           this.sink.context(u.used, u.size);
         }
         return;
+      case 'available_commands_update': {
+        if (!this.sink.commands) return;
+        const raw = (Array.isArray(u.availableCommands) ? u.availableCommands : []) as { name?: unknown; description?: unknown; input?: { hint?: unknown } }[];
+        const cmds = raw
+          .map((c) => ({
+            name: str(c.name).replace(/^\//, ''),
+            description: str(c.description),
+            ...(str(c.input?.hint) ? { argumentHint: str(c.input?.hint) } : {}),
+          }))
+          .filter((c) => !!c.name);
+        if (cmds.length) this.sink.commands(cmds);
+        return;
+      }
       case 'session_info_update':
         if (typeof u.title === 'string' && u.title) this.sink.title?.(u.title);
         return;

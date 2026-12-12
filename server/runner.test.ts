@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
+import { until } from './testuntil.ts';
 import path from 'node:path';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-runner-'));
@@ -354,6 +355,102 @@ test('Codex records each model response for the task owner, including on resume'
     ['sam', 'task', 'codex', 'gpt-small', 20, 0, 0, 2],
     ['sam', 'task', 'codex', 'gpt-test', 40, 20, 0, 4],
   ]);
+});
+
+test('Send now works on non-Claude engines: stops the running step and delivers the queued message at once', { timeout: 30_000 }, async () => {
+  const { sendNow } = await import('./runner.ts');
+  fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([{ id: 'codex-sendnow', kind: 'codex', name: 'OpenAI Codex', key: 'OPENAI_API_KEY', models: [''] }]));
+  const { writeProviderKey } = await import('./tokenstore.ts');
+  const before = process.env.TASKDESK_SECRETS_DIR;
+  process.env.TASKDESK_SECRETS_DIR = path.join(dir, 'secrets');
+  writeProviderKey('sam', 'OPENAI_API_KEY', 'oa-sam-secret');
+  process.env.TASKDESK_CODEX_SYSTEM_CHECK = process.execPath;
+  fs.writeFileSync(path.join(log, 'hang-codex'), '');
+  fs.rmSync(path.join(log, 'release-codex'), { force: true });
+  const starts = () => (fs.existsSync(path.join(log, 'codex-starts')) ? fs.readFileSync(path.join(log, 'codex-starts'), 'utf8').trim().split('\n') : []);
+  try {
+    const cx = store.createTask({ prompt: 'p', cwd: work, model: '', provider: 'codex-sendnow', owner: 'sam', createdBy: { kind: 'person', person: 'sam' } });
+    const first = send(cx.id, 'first', 'continue');
+    await until('the first Codex turn started', () => starts().length);
+    assert.equal(starts().length, 1);
+    await send(cx.id, 'urgent message', 'continue', 'person', undefined, { person: 'sam' });
+    const queuedEv = store.getEvents(cx.id).find((e) => e.kind === 'user' && e.text === 'urgent message');
+    assert.ok(queuedEv && queuedEv.kind === 'user' && queuedEv.queued, 'message is queued while non-Claude engine runs');
+    // Allow the next turn to finish once the current step is aborted.
+    fs.writeFileSync(path.join(log, 'release-codex'), '');
+    await sendNow(cx.id, queuedEv.id);
+    await first;
+    assert.ok(starts().length >= 2, 'Send now immediately started the next turn on the non-Claude engine');
+    const afterEv = store.getEvents(cx.id).find((e) => e.id === queuedEv.id);
+    assert.ok(afterEv && afterEv.kind === 'user' && !afterEv.queued, 'sent-now message is no longer queued');
+    assert.ok(store.getEvents(cx.id).some((e) => e.kind === 'activity' && e.text.includes('Sent now')), 'activity row recorded');
+  } finally {
+    fs.writeFileSync(path.join(log, 'release-codex'), '');
+    for (const f of ['hang-codex', 'codex-starts']) fs.rmSync(path.join(log, f), { force: true });
+    fs.rmSync(path.join(data, 'providers.json'), { force: true });
+    delete process.env.TASKDESK_CODEX_SYSTEM_CHECK;
+    if (before === undefined) delete process.env.TASKDESK_SECRETS_DIR;
+    else process.env.TASKDESK_SECRETS_DIR = before;
+  }
+});
+
+test('answering a card while a non-Claude engine is still finishing its post-card turn hands off immediately without queuing', { timeout: 30_000 }, async () => {
+  fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([{ id: 'codex-card', kind: 'codex', name: 'OpenAI Codex', key: 'OPENAI_API_KEY', models: [''] }]));
+  const { writeProviderKey } = await import('./tokenstore.ts');
+  const before = process.env.TASKDESK_SECRETS_DIR;
+  process.env.TASKDESK_SECRETS_DIR = path.join(dir, 'secrets');
+  writeProviderKey('sam', 'OPENAI_API_KEY', 'oa-sam-secret');
+  process.env.TASKDESK_CODEX_SYSTEM_CHECK = process.execPath;
+  fs.writeFileSync(path.join(log, 'hang-codex'), '');
+  fs.rmSync(path.join(log, 'release-codex'), { force: true });
+  const starts = () => (fs.existsSync(path.join(log, 'codex-starts')) ? fs.readFileSync(path.join(log, 'codex-starts'), 'utf8').trim().split('\n') : []);
+  try {
+    const cx = store.createTask({ prompt: 'p', cwd: work, model: '', provider: 'codex-card', owner: 'sam', createdBy: { kind: 'person', person: 'sam' } });
+    const first = send(cx.id, 'first', 'continue');
+    await until('the first Codex turn started', () => starts().length);
+    assert.equal(starts().length, 1);
+    // Simulate a card shown by the running turn before the agent finishes its closing step.
+    const ask = store.addEvent(cx.id, { kind: 'ask', question: 'Coffee or tea?', options: [{ label: 'Coffee' }, { label: 'Tea' }], links: [], commands: [] });
+    fs.writeFileSync(path.join(log, 'release-codex'), '');
+    await send(cx.id, 'Coffee', 'continue', 'person', ask.id, { person: 'sam' });
+    const answerEv = store.getEvents(cx.id).find((e) => e.kind === 'user' && e.text === 'Coffee');
+    assert.ok(answerEv && answerEv.kind === 'user' && !answerEv.queued, 'card answer is not left queued');
+    await first;
+    assert.ok(starts().length >= 2, 'post-card turn handed off immediately to the next turn');
+  } finally {
+    fs.writeFileSync(path.join(log, 'release-codex'), '');
+    for (const f of ['hang-codex', 'codex-starts']) fs.rmSync(path.join(log, f), { force: true });
+    fs.rmSync(path.join(data, 'providers.json'), { force: true });
+    delete process.env.TASKDESK_CODEX_SYSTEM_CHECK;
+    if (before === undefined) delete process.env.TASKDESK_SECRETS_DIR;
+    else process.env.TASKDESK_SECRETS_DIR = before;
+  }
+});
+
+test('rewindPreview and rewind work on Antigravity (conversation rewind via session reset)', async () => {
+  const { rewindPreview, rewind } = await import('./runner.ts');
+  fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([{ id: 'agy-rw', kind: 'antigravity', name: 'Google Antigravity', models: [''] }]));
+  try {
+    const t = store.createTask({ prompt: 'p', cwd: work, model: '', provider: 'agy-rw', owner: 'sam', createdBy: { kind: 'person', person: 'sam' } });
+    store.updateTask(t.id, { sessionId: 'agy-sess-1', sessionProvider: 'agy-rw' });
+    const m1 = store.addEvent(t.id, { kind: 'user', text: 'first question', by: 'person', mode: 'continue' });
+    store.addEvent(t.id, { kind: 'assistant', text: 'first answer' });
+    const m2 = store.addEvent(t.id, { kind: 'user', text: 'second question', by: 'person', mode: 'continue' });
+    store.addEvent(t.id, { kind: 'assistant', text: 'second answer' });
+    const prev = await rewindPreview(t.id, m2.id);
+    assert.equal(prev.conversation.ok, true);
+    assert.equal(prev.files.canRewind, false);
+    const res = await rewind(t.id, m2.id, { code: false, conversation: true });
+    assert.equal(res.text, 'second question');
+    const evs = store.getEvents(t.id);
+    assert.ok(evs.some((e) => e.id === m1.id), 'earlier message stays visible');
+    assert.ok(!evs.some((e) => e.id === m2.id), 'rewound message is hidden');
+    assert.equal(store.getTask(t.id)?.sessionId, null);
+    // The next turn starts a new session that hears the conversation before the rewound message.
+    assert.equal(store.getTask(t.id)?.lostSession, true);
+  } finally {
+    fs.rmSync(path.join(data, 'providers.json'), { force: true });
+  }
 });
 
 test('stop on a task that is not running does nothing', () => {
@@ -760,5 +857,20 @@ test('uploads are copied to the owner for Codex and Antigravity turns too', asyn
     delete process.env.TASKDESK_CODEX_SYSTEM_CHECK;
     if (beforeSecrets === undefined) delete process.env.TASKDESK_SECRETS_DIR;
     else process.env.TASKDESK_SECRETS_DIR = beforeSecrets;
+  }
+});
+
+test('a workflow state file still in ~/.claude/workflow-state keeps being used; new ones go to ~/.taskdesk', async () => {
+  const { statePathOf } = await import('./runner.ts');
+  const t = store.createTask({ prompt: 'p', cwd: work, model: '' });
+  const home = os.homedir();
+  const legacy = path.join(home, '.claude', 'workflow-state', `${t.id}-j1.md`);
+  assert.equal(statePathOf(t, 'j1'), `~/.taskdesk/workflow-state/${t.id}-j1.md`);
+  fs.mkdirSync(path.dirname(legacy), { recursive: true });
+  fs.writeFileSync(legacy, 'state');
+  try {
+    assert.equal(statePathOf(t, 'j1'), `~/.claude/workflow-state/${t.id}-j1.md`);
+  } finally {
+    fs.rmSync(legacy, { force: true });
   }
 });

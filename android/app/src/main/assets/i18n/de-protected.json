@@ -282,7 +282,7 @@
   "Build server": "Build-Server",
   "SSH host": "SSH-Host",
   "my-server or user@host": "mein-server oder user@host",
-  "A machine the server reaches with SSH (key login, an alias from its ~/.ssh/config or user@host), with Claude Code installed and signed in. Taskdesk checks it right away.": "Ein Rechner, den der Server per SSH erreicht (Anmeldung mit Schlüssel, ein Alias aus seiner ~/.ssh/config oder user@host), mit installiertem und angemeldetem Claude Code. Taskdesk prüft ihn sofort.",
+  "A machine the server reaches with SSH (key login, an alias from its ~/.ssh/config or user@host), with an AI CLI installed and signed in. Taskdesk checks it right away.": "Ein Rechner, den der Server per SSH erreicht (Anmeldung mit Schlüssel, ein Alias aus seiner ~/.ssh/config oder user@host), mit installierter und angemeldeter KI-CLI. Taskdesk prüft ihn sofort.",
   "not reachable": "nicht erreichbar",
   "Add and check": "Hinzufügen und prüfen",
   "It can no longer reach this server until you add it again.": "Es erreicht diesen Server nicht mehr, bis du es wieder hinzufügst.",

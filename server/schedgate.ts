@@ -69,7 +69,10 @@ export function runGate(cmd: string, cwd: string, owner: RunAsPerson | null, tas
 }
 
 /** The file a fresh run keeps its memory between runs in (in the home of the user the session runs as). */
-export const statePath = (taskId: string, jobId: string) => `~/.claude/workflow-state/${taskId}-${jobId}.md`;
+export const statePath = (taskId: string, jobId: string) => `~/.taskdesk/workflow-state/${taskId}-${jobId}.md`;
+/** Where state files were before they moved out of `~/.claude` (provider-agnostic paths). A job whose file is still
+ *  there keeps using it (`stateFileOf` in runner.ts), so it does not lose its memory. Remove after 2027-06-30. */
+export const legacyStatePath = (taskId: string, jobId: string) => `~/.claude/workflow-state/${taskId}-${jobId}.md`;
 
 /** The start of the one line a scheduled run ends with when it found nothing for the person. */
 export const QUIET_PREFIX = 'Quiet:';

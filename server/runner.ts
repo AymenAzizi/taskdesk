@@ -27,7 +27,7 @@ import { markResearching, readInbox, threadOfTask } from './inbox.ts';
 import { isManagerTask, managerTurnEnded } from './inboxmanager.ts';
 import { combinePicks, earlyCheckDue, earlyPrompt, earlySystem, judgeModel, parseEarly, parsePickIn, pickText, routeCalls, routeModeOf, routePrompt, routeSystemFor, runModelOf, sessionOptions, upgradeReason, upText } from './modelroute.ts';
 import { logRoute } from './routelog.ts';
-import { afterRun, doneBackToWorkflows, gateDecision, gateFailure, isFailedEnd, isQuietEnd, jobConnectors, quietLineToHide, limitServers, quietNote, runGate, statePath, workflowEnd } from './schedgate.ts';
+import { afterRun, doneBackToWorkflows, gateDecision, gateFailure, isFailedEnd, isQuietEnd, jobConnectors, quietLineToHide, limitServers, quietNote, runGate, statePath, legacyStatePath, workflowEnd } from './schedgate.ts';
 import { jobLast } from './worklist.ts';
 import { uploadCopyName, uploadPaths } from './uploadpaths.ts';
 import { isAgentCommand, shownCommands, type SessionCommand } from '../web/slash.ts';
@@ -1202,6 +1202,7 @@ async function deliver(task: Task, ev: ChatEvent, text: string, agentText: strin
         return;
       }
       run.mode = mode;
+      const hadCard = !!(run.outcome.ask || run.outcome.done);
       let note = '';
       if (by !== 'orchestrator') {
         // The person answered (or the commands of a card all ran): that question is answered. A system message
@@ -1223,7 +1224,18 @@ async function deliver(task: Task, ev: ChatEvent, text: string, agentText: strin
         // Check the running turn's own engine (not the task's next provider, which may already have been switched).
         const betweenTurns = !can(now?.engineKind ?? engineOf(getProvider(getTask(taskId)?.provider ?? task.provider)), 'liveMessages');
         const full = incog || command ? text2 : text2 + note + (by === 'orchestrator' ? '' : stillOpen(taskId));
-        if (now && !now.parked && (!now.inbox.closed || betweenTurns)) return void now.inbox.push(full, ids);
+        if (now && !now.parked && (!now.inbox.closed || betweenTurns)) {
+          now.inbox.push(full, ids);
+          // A non-Claude engine (Antigravity, Codex, ACP, Loop) already showed a card (`ask_user` / `report_done`)
+          // and is only lingering to finish its post-card turn. When the person answers, end that lingering turn
+          // immediately so the answer starts the next turn right away instead of sitting "Queued" with "Send now".
+          if (betweenTurns && now === run && (hadCard || !!note) && (by === 'person' || !!askId) && !now.sendNow) {
+            now.sendNow = true;
+            for (const id of ids) patchEvent(taskId, id, { queued: false, sendingNow: false });
+            now.abort.abort();
+          }
+          return;
+        }
         return void (await runTurn(getTask(taskId) ?? task, incog || command ? text2 : text2 + note, mode, by, askId, false, who, ids));
       }
       run.inbox.push(incog || command ? text2 : text2 + note + (by === 'orchestrator' ? '' : stillOpen(taskId)), ids);
@@ -1436,9 +1448,9 @@ async function runTurn(task0: Task, text: string, mode: Mode, by: UserBy, askId?
   const removed = !!task.provider && provider.id !== task.provider;
   // Fresh scheduled runs (WorkflowJob.fresh): the run and its own follow-ups go on in the run's session. The person
   // (or an answer to a card) goes to the task's own session, which first hears what the fresh runs did.
-  if (resumeCard && engineOf(provider) === 'claude') updateTask(task.id, { freshRun: cards, freshCards: null });
+  if (resumeCard) updateTask(task.id, { freshRun: cards, freshCards: null });
   const fr = getTask(task.id)?.freshRun ?? null;
-  const fresh = !!fr && ((by !== 'person' && !askId) || resumeCard) && engineOf(provider) === 'claude';
+  const fresh = !!fr && ((by !== 'person' && !askId) || resumeCard);
   if (fr && !fresh) updateTask(task.id, { freshRun: null });
   const runModel = runModels.get(task.id);
   runModels.delete(task.id);
@@ -1476,8 +1488,9 @@ async function runTurn(task0: Task, text: string, mode: Mode, by: UserBy, askId?
   if (fresh) {
     // its own new session (or the one this run started)
   } else if (task.lostSession) {
-    // Claude Code could not resume the session (afterTurn, SESSION_LOST): a new session with the conversation so far.
-    message = `[Taskdesk: the earlier Claude Code session of this task could not be resumed. This is a new session; the files are where they were. The conversation so far (oldest first, long parts cut):\n${transcript(task.id, 12000)}\n]\n\n${message}`;
+    // The session could not be resumed (afterTurn, SESSION_LOST), or Taskdesk reset it (a rewind or a manual compaction
+    // on an engine without native checkpoints): a new session with the conversation so far (after a compaction its summary).
+    message = `[Taskdesk: the earlier session of this task could not be resumed. This is a new session; the files are where they were. The conversation so far (oldest first, long parts cut):\n${transcript(task.id, 12000)}\n]\n\n${message}`;
     task = { ...task, sessionId: null };
     updateTask(task.id, { lostSession: null });
   } else if (!removed && task.sessionId && ((task.sessionProvider ?? 'claude') !== provider.id || foreignSession(task.sessionId, engineOf(provider)))) {
@@ -1528,7 +1541,9 @@ async function runTurn(task0: Task, text: string, mode: Mode, by: UserBy, askId?
     const place = placeOf(task);
     if (task.incognito) {
       if (!incognitoAvailable()) throw new Error('Incognito tasks need a shared Taskdesk server whose run-as wrapper has the incognito box.');
-      if (isRemote(place) || isMacPlace(place) || provider.kind !== 'claude') throw new Error(INCOGNITO_ONLY_HERE);
+      const noIncog = unsupported(engineOf(provider), 'incognito', provider.name);
+      if (isRemote(place) || isMacPlace(place)) throw new Error(INCOGNITO_ONLY_HERE);
+      if (noIncog) throw new Error(noIncog);
     }
     if (isMultiplayer()) {
       // Multiplayer runs Claude Code as the owner's Linux user on this server, with the owner's Claude account.
@@ -1543,7 +1558,11 @@ async function runTurn(task0: Task, text: string, mode: Mode, by: UserBy, askId?
     if (elsewhere) throw new Error(elsewhere);
     const engine = engineOf(provider);
     // Engines that read new messages only between turns got this one whole: it is no longer queued.
-    if (!can(engine, 'liveMessages')) for (const id of evIds) patchEvent(task.id, id, { queued: false });
+    // Messages held after a prior Send now wait in `late` in order so another Send now or Cancel finds them there.
+    if (!can(engine, 'liveMessages')) {
+      for (const id of evIds) patchEvent(task.id, id, { queued: false, sendingNow: false });
+      if (run.inbox.held.length) run.inbox.late.unshift(...run.inbox.held.splice(0));
+    }
     // Copy uploads to the owner's home (multiplayer) or Mac once for every engine, before the turn starts.
     const owner = isMultiplayer() ? taskOwner(task) : null;
     const ready = await uploadsForSession(task, place, owner, message, !!task.incognito);
@@ -2471,19 +2490,21 @@ async function runLoopTurn(task: Task, run: Run, provider: Provider, message: st
     const own = task.sessionId?.startsWith('loop-') && (task.sessionProvider ?? '') === provider.id;
     const sessionId = own ? task.sessionId! : `loop-${randomUUID()}`;
     if (!own) {
-      if (message.trim() === '/compact') {
+      if (compactRequest(message)) {
         run.outcome.error = `Send a message to ${provider.name} before compacting this conversation.`;
         return;
       }
       // The same provider ran on Claude Code before (the setting changed): the new session hears the conversation.
       if (task.sessionId) message = `[Taskdesk: this task now runs on Taskdesk's own agent loop. This is a new session; the conversation so far (oldest first, long parts cut):\n${transcript(task.id, HANDOVER_CHARS)}\n]\n\n${message}`;
-      updateTask(task.id, { sessionId, sessionProvider: provider.id, reportedContext: undefined });
+      if (run.fresh) saveSession(task.id, { sessionId });
+      else updateTask(task.id, { sessionId, sessionProvider: provider.id, reportedContext: undefined });
     }
     const tools = await loopTools(task, run);
     const toolEvents = new Map<string, string>();
     run.toolEvents = toolEvents;
     const system = loopIntro(task.cwd, ownerName(task)) + agentAppend(ownerName(task), agentDevices(task)) + (task.channel === 'whatsapp' ? whatsappNote(ownerName(task), chatNotesShown(task.owner ?? null, homeOf(task)), agentDevices(task), linkedLabels(task.owner ?? null)) : '') + (task.bot && !task.channel ? botChatNote({ id: task.id, bot: task.bot }, ownerName(task)) : !run.fresh ? nonBotScheduleNote(task, ownerName(task)) : '') + inboxAppend(task) + (await memoryText(task, whoOf(task))) + LOOP_NOTE + loopInstructions(task.cwd);
-    const window = await loopWindow(provider, target.model, target.apiKey);
+    const rawWindow = await loopWindow(provider, target.model, target.apiKey);
+    const window = task.contextWindow ? Math.min(rawWindow, task.contextWindow) : rawWindow;
     const env = loopEnv(task);
     const opts: LoopOptions = {
       ...target,
@@ -2504,7 +2525,7 @@ async function runLoopTurn(task: Task, run: Run, provider: Provider, message: st
           kind: 'tool' as const,
           name: display,
           summary: summarizeInput(display, input),
-          input: JSON.stringify(input, null, 2).slice(0, 4000),
+          input: JSON.stringify(input, null, 2).slice(0, display === 'TodoWrite' ? 20000 : 4000),
           ...toolStats(display, input),
           ...(result ? { result: result.text.slice(0, 4000), isError: !!result.isError } : {}),
         };
@@ -2515,7 +2536,7 @@ async function runLoopTurn(task: Task, run: Run, provider: Provider, message: st
       onUsage: loopUsage(task, run.fresh || scheduledRuns.has(task.id) ? 'workflow' : 'task', provider),
       onContext: (used, capacity) => updateTask(task.id, { reportedContext: { provider: provider.id, used, capacity }, contextUsed: used, contextUsedAt: Date.now() }),
       onCompact: (before, after, summary) => {
-        const manual = message.trim() === '/compact';
+        const manual = !!compactRequest(message);
         const row = addEvent(task.id, { kind: 'compact', before, after, trigger: manual ? 'manual' : 'auto', summary });
         run.compact = { before, after, manual, summary, row: row.id };
         updateTask(task.id, { reportedContext: { provider: provider.id, used: after, capacity: window }, contextUsed: after, contextUsedAt: Date.now() });
@@ -2523,11 +2544,11 @@ async function runLoopTurn(task: Task, run: Run, provider: Provider, message: st
     };
     const r = await runLoop(opts, message, sessionId);
     run.outcome.lastText = r.lastText;
-    if (r.stopped === 'aborted' || run.abort.signal.aborted) run.outcome.aborted = true;
+    if (r.stopped === 'aborted' || run.abort.signal.aborted) run.outcome.aborted = !run.sendNow;
     else if (r.stopped === 'max_steps') addEvent(task.id, { kind: 'status', text: `Stopped after ${r.steps} model calls in one turn.` });
   } catch (e) {
     if (run.abort.signal.aborted) {
-      run.outcome.aborted = true;
+      run.outcome.aborted = !run.sendNow;
       return;
     }
     const text = (e as Error).message;
@@ -2559,6 +2580,10 @@ const ENGINE_TURNS: Record<Engine, (task: Task, run: Run, provider: Provider, me
 
 function handleCodexEvent(taskId: string, provider: Provider, e: ThreadEvent, outcome: TurnOutcome, toolEvents: Map<string, string>) {
   if (e.type === 'thread.started') {
+    if (running.get(taskId)?.fresh) {
+      saveSession(taskId, { sessionId: e.thread_id });
+      return;
+    }
     const newSession = getTask(taskId)?.sessionId !== e.thread_id;
     updateTask(taskId, { sessionId: e.thread_id, sessionProvider: provider.id, ...(newSession && { reportedContext: undefined }) });
     return;
@@ -2712,15 +2737,30 @@ function acpFlavor(spec: AcpAgentSpec): AcpFlavor {
 }
 
 /** The chat side of an ACP turn: text between steps becomes messages, tool calls rows (kept in `toolEvents`). */
-function acpUpdates(task: Task, names: string[], toolEvents: Map<string, string>) {
+function acpUpdates(task: Task, names: string[], toolEvents: Map<string, string>, outcome?: TurnOutcome) {
   return new Updates({
-    text: (text) => addEvent(task.id, { kind: 'assistant', text }),
+    text: (text) => {
+      if (outcome && echoesCard(text, [...cardTexts(outcome.ask, outcome.done), ...(outcome.said ?? [])])) return;
+      addEvent(task.id, { kind: 'assistant', text });
+    },
     tool: (id, ev) => {
       const known = toolEvents.get(id);
       if (known) patchEvent(task.id, known, ev);
       else toolEvents.set(id, addEvent(task.id, ev).id);
     },
     context: (used, capacity) => updateTask(task.id, { reportedContext: { provider: task.provider ?? 'antigravity', used, capacity } }),
+    commands: (cmds) => updateTask(task.id, { commands: cmds }),
+    subagent: (id, info) => {
+      const list = [...(getTask(task.id)?.subagents ?? [])];
+      const idx = list.findIndex((a) => a.id === id);
+      const now = Date.now();
+      if (idx >= 0) {
+        list[idx] = { ...list[idx], description: info.description || list[idx].description, ...(info.type ? { type: info.type } : {}), status: info.status, ...(info.status !== 'running' ? { endedAt: now } : {}) };
+      } else {
+        list.push({ id, description: info.description, ...(info.type ? { type: info.type } : {}), status: info.status, startedAt: now, ...(info.status !== 'running' ? { endedAt: now } : {}) });
+      }
+      updateTask(task.id, { subagents: list.slice(-40) });
+    },
   }, ['taskdesk', ...names]);
 }
 
@@ -2751,7 +2791,7 @@ async function acpTurnEnd(task: Task, run: Run, provider: Provider, flavor: AcpF
     if (flavor === AGY && !run.parked) observeAntigravityTurn(task.owner, r?.usage?.totalTokens);
     t.updates.flush();
     run.outcome.lastText = t.updates.last;
-    if (r.stopReason === 'cancelled' || run.abort.signal.aborted) run.outcome.aborted = true;
+    if (r.stopReason === 'cancelled' || run.abort.signal.aborted) run.outcome.aborted = !run.sendNow;
     else if (r.stopReason === 'refusal') run.outcome.error = `${flavor.name} refused to go on with this request.`;
     else if (t.compactBefore !== undefined && r.stopReason === 'end_turn') {
       // ACP reports the tokens used to generate the summary. The next normal turn reports the compacted context.
@@ -2764,7 +2804,7 @@ async function acpTurnEnd(task: Task, run: Run, provider: Provider, flavor: AcpF
     t.updates.flush();
     run.outcome.lastText = t.updates.last;
     if (run.abort.signal.aborted) {
-      run.outcome.aborted = true;
+      run.outcome.aborted = !run.sendNow;
       return;
     }
     const acp = t.acp();
@@ -2793,9 +2833,32 @@ async function acpTurn(task: Task, run: Run, provider: Provider, message: string
   run.inbox.close();
   const spec = flavor.spec;
   // `/compact <instructions>` goes as typed: the ACP command takes the text after its name as its input (agy only).
-  const compact = !!compactRequest(message);
+  const compactReq = compactRequest(message);
+  const compact = !!compactReq;
   if (compact && spec) {
-    run.outcome.error = unsupported('acp', 'compact', provider.name) ?? `${provider.name} compacts by itself.`;
+    // Generic ACP agents have no standard /compact command: summarize the conversation so far into a compact
+    // handover and start a fresh session on the next turn.
+    const conv = transcript(task.id, HANDOVER_CHARS * 2);
+    if (!conv.trim()) {
+      run.outcome.error = `Send a message to ${provider.name} before compacting this conversation.`;
+      return;
+    }
+    const before = task.reportedContext?.provider === provider.id ? task.reportedContext.used : Math.ceil(conv.length / 4);
+    const focus = compactReq.instructions.trim() ? `\nFocus on: ${compactReq.instructions.trim()}` : '';
+    const prompt = `Summarize this coding-agent conversation concisely so a fresh session can continue seamlessly. Keep the goal, key decisions, changed files, current state, and open items.${focus}\n\nConversation:\n${conv}`;
+    const summary = (await acpOneShot(task, prompt, flavor, run.abort.signal)).trim();
+    if (run.abort.signal.aborted) {
+      run.outcome.aborted = !run.sendNow;
+      return;
+    }
+    if (!summary) {
+      run.outcome.error = `${provider.name} returned no summary while compacting.`;
+      return;
+    }
+    const after = Math.ceil(summary.length / 4);
+    const row = addEvent(task.id, { kind: 'compact', before, after, trigger: 'manual', summary });
+    run.compact = { before, after, manual: true, summary, row: row.id };
+    updateTask(task.id, { sessionId: null, lostSession: true, reportedContext: undefined, contextUsed: after, contextUsedAt: Date.now() });
     return;
   }
   if (compact && !task.sessionId) {
@@ -2821,7 +2884,7 @@ async function acpTurn(task: Task, run: Run, provider: Provider, message: string
   let child = flavor.process(task, run);
   const toolEvents = new Map<string, string>();
   run.toolEvents = toolEvents;
-  const updates = acpUpdates(task, names, toolEvents);
+  const updates = acpUpdates(task, names, toolEvents, run.outcome);
   let loading = false;
   let acp = acpClient(child, updates, flavor.name, () => loading);
   let sessionId: string | null = null;
@@ -2873,7 +2936,8 @@ async function acpTurn(task: Task, run: Run, provider: Provider, message: string
       sess = await acp.request<AcpSession>('session/new', { cwd: task.cwd, mcpServers, ...meta });
       sessionId = sess.sessionId ?? null;
       if (!sessionId) throw new Error(`${flavor.name} started no session.`);
-      updateTask(task.id, { sessionId, sessionProvider: provider.id, reportedContext: undefined });
+      if (run.fresh) saveSession(task.id, { sessionId });
+      else updateTask(task.id, { sessionId, sessionProvider: provider.id, reportedContext: undefined });
       if (spec) message = withInstructions(append, message);
     }
     const sid = sessionId!;
@@ -2953,7 +3017,7 @@ async function agyReattach(task: Task, run: Run, provider: Provider, snap: Relay
     });
     const toolEvents = run.toolEvents ?? new Map<string, string>();
     run.toolEvents = toolEvents;
-    const updates = acpUpdates(task, names.length ? names : eng.servers.filter((n) => n !== 'taskdesk'), toolEvents);
+    const updates = acpUpdates(task, names.length ? names : eng.servers.filter((n) => n !== 'taskdesk'), toolEvents, run.outcome);
     updates.restore(eng.text);
     const acp = acpClient(child, updates, AGY.name);
     const prompt = acp.adopt<AcpPromptResult>(eng.promptId, eng.nextId);
@@ -3389,6 +3453,7 @@ async function settleTurn(taskId: string, run: Run) {
   const sentNow = !!run.sendNow;
   if (run.sendNow) {
     outcome.error = null;
+    outcome.aborted = false;
     run.sendNow = false;
   }
   // Messages that came after the session closed (or that it never read) start the next turn. Not after an error:
@@ -3875,13 +3940,30 @@ export function transcript(taskId: string, maxChars = 14000, since = 0, skip?: S
   const lines: string[] = [];
   let goal = -1;
   const n = ownerName(getTask(taskId));
+  const events = getEvents(taskId);
+  // If a manual/auto compaction wrote a summary, start the transcript from the latest one (when `since === 0`) so
+  // fresh sessions after compaction receive the compact summary instead of the old uncompacted history.
+  let startIdx = 0;
+  let effectiveSince = since;
+  if (!since) {
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i];
+      if (!e.hidden && !skip?.has(e.id) && e.kind === 'compact' && e.summary) {
+        startIdx = i + 1;
+        effectiveSince = e.at;
+        lines.push(`[Conversation summary before compaction]\n${e.summary}`);
+        break;
+      }
+    }
+  }
   // The taskdesk tools the agent called (hidden in the chat), in their place by time.
-  const quiet = toolCallsOf(taskId, since);
+  const quiet = toolCallsOf(taskId, effectiveSince);
   let q = 0;
   const quietUntil = (at: number) => {
     for (; q < quiet.length && quiet[q].at <= at; q++) lines.push(`[agent tool] taskdesk ${quiet[q].name} ${quiet[q].args}${quiet[q].failed ? ' (failed)' : ''}`);
   };
-  for (const ev of getEvents(taskId)) {
+  for (let i = startIdx; i < events.length; i++) {
+    const ev = events[i];
     if (ev.at < since || ev.hidden || skip?.has(ev.id)) continue;
     quietUntil(ev.at);
     if (ev.kind === 'user') {
@@ -4216,12 +4298,18 @@ async function untilRewound(taskId: string) {
   for (let p = rewinding.get(taskId); p; p = rewinding.get(taskId)) await p.catch(() => {});
 }
 
-/** A user message the person can go back to: it went into the task's current Claude Code session. */
+/** A user message the person can go back to. Claude Code uses file + conversation checkpoints; Codex uses thread
+ *  revert when available; Antigravity, ACP and Loop rewind conversation history by resetting the session with a handover. */
 function rewindable(task: Task, eventId: string): UserEv {
   const ev = getEvents(task.id).find((e) => e.id === eventId);
-  if (!ev || ev.kind !== 'user' || ev.hidden || ev.queued || !(ev.uuid || ev.codexPosition?.turnId)) throw new Error('Taskdesk cannot go back to this message (it is from before Taskdesk kept checkpoints, or the agent has not read it yet).');
-  const threadId = ev.codexPosition?.threadId ?? ev.sessionId;
-  if (!task.sessionId || (threadId && threadId !== task.sessionId)) throw new Error('This message is from an earlier session of this task (it moved to another place or model), so Taskdesk cannot go back to it.');
+  if (!ev || ev.kind !== 'user' || ev.hidden || ev.queued) throw new Error('Taskdesk cannot go back to this message (the agent has not read it yet).');
+  const engine = engineOf(getProvider(task.provider));
+  if (engine === 'claude') {
+    if (!ev.uuid) throw new Error('Taskdesk cannot go back to this message (it is from before Taskdesk kept checkpoints, or the agent has not read it yet).');
+    if (!task.sessionId || (ev.sessionId && ev.sessionId !== task.sessionId)) throw new Error('This message is from an earlier session of this task (it moved to another place or model), so Taskdesk cannot go back to it.');
+  } else if (engine === 'codex' && ev.codexPosition?.turnId) {
+    if (!task.sessionId || (ev.codexPosition.threadId && ev.codexPosition.threadId !== task.sessionId)) throw new Error('This message is from an earlier session of this task (it moved to another place or model), so Taskdesk cannot go back to it.');
+  }
   return ev;
 }
 
@@ -4331,10 +4419,18 @@ export async function rewindPreview(taskId: string, eventId: string): Promise<Re
   const ev = rewindable(task, eventId);
   const list = getEvents(taskId);
   const later = list.length - list.findIndex((e) => e.id === eventId);
-  if (engineOf(getProvider(task.provider)) === 'codex') {
+  const provider = getProvider(task.provider);
+  const engine = engineOf(provider);
+  if (engine === 'codex') {
     return {
-      files: { canRewind: false, error: 'Codex can rewind conversation history only.' },
-      conversation: codexRewindPoint(ev.codexPosition, task.sessionId) ? { ok: true, later } : { ok: false, error: ev.codexPosition?.turnId ? 'This message is from an earlier Codex session of this task.' : 'Taskdesk has no Codex conversation checkpoint for this message.', later },
+      files: { canRewind: false, error: `${provider.name} can rewind conversation history only.` },
+      conversation: { ok: true, later },
+    };
+  }
+  if (engine !== 'claude') {
+    return {
+      files: { canRewind: false, error: `${provider.name} can rewind conversation history only.` },
+      conversation: { ok: true, later },
     };
   }
   let files: FilesPreview;
@@ -4372,21 +4468,36 @@ async function doRewind(taskId: string, eventId: string, opts: { code: boolean; 
   const ev = rewindable(task, eventId);
   if (!opts.code && !opts.conversation) throw new Error('Nothing to restore.');
   const provider = getProvider(task.provider);
-  if (engineOf(provider) === 'codex') {
-    if (opts.code) throw new Error('Codex can rewind conversation history only.');
-    if (running.has(taskId)) throw new Error('Stop Codex before rewinding its conversation.');
-    if (!ev.codexPosition?.turnId) throw new Error('Taskdesk has no Codex conversation checkpoint for this message.');
-    const point = codexRewindPoint(ev.codexPosition, task.sessionId);
-    if (!point) throw new Error('This message is from an earlier Codex session of this task, so Taskdesk cannot rewind to it.');
-    const child = codexAppServer(task, provider, 'rewind');
-    if (!child || !await revertCodexThread(child, point.threadId, point.beforeTurnId)) {
-      throw new Error('Codex could not rewind its conversation.');
+  const engine = engineOf(provider);
+  if (engine !== 'claude') {
+    if (opts.code) throw new Error(`${provider.name} can rewind conversation history only.`);
+    if (running.has(taskId)) {
+      stop(taskId);
+      for (let i = 0; i < 150 && running.has(taskId); i++) await wait(100);
+      if (running.has(taskId)) throw new Error('The agent did not stop. Try again.');
+      task = getTask(taskId)!;
     }
+    const point = engine === 'codex' ? codexRewindPoint(ev.codexPosition, task.sessionId) : null;
+    if (point) {
+      const child = codexAppServer(task, provider, 'rewind');
+      if (!child || !await revertCodexThread(child, point.threadId, point.beforeTurnId)) {
+        throw new Error('Codex could not rewind its conversation.');
+      }
+      const list = getEvents(taskId);
+      for (const later of list.slice(list.findIndex((e) => e.id === eventId))) patchEvent(taskId, later.id, { hidden: 'rewound' });
+      updateTask(taskId, { reportedContext: undefined, status: 'input', pending: 'reply', autoTurns: 0 });
+      addEvent(taskId, { kind: 'status', text: 'Rewound the Codex conversation.' });
+      await refreshCodexContext(task, provider);
+      return { text: ev.text, files: null };
+    }
+    // Antigravity, ACP, Loop, or a Codex message without a native turn checkpoint: hide the rewound messages and
+    // reset the session so the next turn starts cleanly with a handover of the conversation before this message.
     const list = getEvents(taskId);
-    for (const later of list.slice(list.findIndex((e) => e.id === eventId))) patchEvent(taskId, later.id, { hidden: 'rewound' });
-    updateTask(taskId, { reportedContext: undefined, status: 'input', pending: 'reply', autoTurns: 0 });
-    addEvent(taskId, { kind: 'status', text: 'Rewound the Codex conversation.' });
-    await refreshCodexContext(task, provider);
+    const from = list.findIndex((e) => e.id === eventId);
+    if (from >= 0) for (const later of list.slice(from)) patchEvent(taskId, later.id, { hidden: 'rewound' });
+    updateTask(taskId, { sessionId: null, sessionProvider: null, lostSession: true, reportedContext: undefined, contextUsed: undefined, status: 'input', pending: 'reply', autoTurns: 0 });
+    const first = ev.text.split('\n')[0].slice(0, 80);
+    addEvent(taskId, { kind: 'status', text: `Rewound to before “${first}”; the code stays as it is.` });
     return { text: ev.text, files: null };
   }
   const parent = opts.conversation ? await parentOf(task, ev) : null;
@@ -4447,6 +4558,23 @@ export async function forkAt(taskId: string, eventId: string): Promise<{ session
       return { sessionId: null, lastUuid: null };
     }
   }
+  if (engineOf(provider) === 'loop') {
+    if (!task.sessionId?.startsWith('loop-')) return { sessionId: null, lastUuid: null };
+    const src = path.join(DATA_DIR, 'loop', `${task.sessionId}.json`);
+    if (!fs.existsSync(src)) return { sessionId: null, lastUuid: null };
+    try {
+      const newId = `loop-${randomUUID()}`;
+      const data = JSON.parse(fs.readFileSync(src, 'utf8')) as { id?: string; messages?: { role?: string; content?: string }[] };
+      const msgs = Array.isArray(data.messages) ? data.messages : [];
+      // Cut at the matching user message if found so the fork starts before it, else keep full copy.
+      const cutAt = msgs.findIndex((m) => m.role === 'user' && typeof m.content === 'string' && m.content.includes(ev.text.trim()));
+      const kept = cutAt > 0 ? msgs.slice(0, cutAt) : msgs;
+      fs.writeFileSync(path.join(DATA_DIR, 'loop', `${newId}.json`), JSON.stringify({ ...data, id: newId, messages: kept, updatedAt: Date.now() }), { mode: 0o600 });
+      return { sessionId: newId, lastUuid: null };
+    } catch {
+      return { sessionId: null, lastUuid: null };
+    }
+  }
   if (!ev.uuid || !task.sessionId || (ev.sessionId && ev.sessionId !== task.sessionId) || isMultiplayer() || isRemote(getPlace(task.place)) || isMacPlace(getPlace(task.place)) || !can(engineOf(getProvider(task.provider)), 'forkSession')) return { sessionId: null, lastUuid: null };
   const parent = await parentOf(task, ev);
   if (!parent) return { sessionId: null, lastUuid: null };
@@ -4498,7 +4626,7 @@ export async function cancelQueued(taskId: string, eventId: string) {
 
 /** "Send now" for a queued message: the agent stops its current step (a long command, a wait) and reads that message
  *  (and the ones queued before it, in their order) at once, as the next turn of the same session. Messages queued
- *  after it stay queued: the agent reads them at its next step of that turn, as before. Claude sessions only. */
+ *  after it stay queued: the agent reads them at its next step of that turn, as before. Works on all engines. */
 export function sendNow(taskId: string, eventId: string): Promise<void> {
   // One at a time per task: two presses close together (two messages, two devices) would both see no Send now in
   // progress and stop the step twice.
@@ -4592,8 +4720,6 @@ async function sendNowOne(taskId: string, eventId: string) {
   if ((ev as SessionRef).sendingNow) return; // pressed twice (or on two devices): it is on its way already
   const run = running.get(taskId);
   if (!run) throw new Error('The agent is not working: the message starts its next turn by itself.');
-  if (!run.q) throw new Error('Send now works for Claude sessions only.');
-  const q = run.q as unknown as { cancelAsyncMessage(uuid: string): Promise<boolean>; interrupt(): Promise<unknown> };
   const inbox = run.inbox;
   const has = (p: Pushed) => p.evIds.includes(eventId);
   const mark = (ps: Pushed[]) => {
@@ -4608,6 +4734,27 @@ async function sendNowOne(taskId: string, eventId: string) {
     mark(go);
     return;
   }
+  if (!run.q) {
+    // Non-Claude engines (Codex, Antigravity, ACP, Loop) hold queued messages in `inbox.late`. Split at this message,
+    // prepend the Send now note, and abort the current turn cleanly so `settleTurn` immediately starts the next turn
+    // with these messages on the same session.
+    const idx = inbox.late.findIndex(has);
+    if (idx < 0) return;
+    const first = !run.sendNow;
+    const after = inbox.late.splice(idx + 1);
+    if (after.length) inbox.held.unshift(...after);
+    mark(inbox.late);
+    if (first) {
+      const owner = getTask(taskId);
+      const note = `[Taskdesk: ${owner ? ownerName(owner) : 'The person'} stopped your current step to send this now. A command that was running was ended; start it again only if it is still needed. Answer this message first, in a short reply from what you know now (a question such as a status request gets its answer before any new checks), then go on.]`;
+      inbox.late[0] = { ...inbox.late[0], text: `${note}\n\n${inbox.late[0].text}` };
+      run.sendNow = true;
+      activity(taskId, 'stop', 'Sent now: the current step was stopped');
+      run.abort.abort();
+    }
+    return;
+  }
+  const q = run.q as unknown as { cancelAsyncMessage(uuid: string): Promise<boolean>; interrupt(): Promise<unknown> };
   // The messages the CLI has not read yet come out of the session, in order: up to this one they go now, the
   // ones after it wait (held) and go into the next turn as queued messages.
   const list = [...inbox.unread];
@@ -5397,7 +5544,7 @@ function startRun(taskId: string, job: WorkflowJob, gateNote: string) {
   scheduledRuns.add(taskId);
   runJobs.set(taskId, job.id);
   // A Bot's wake-ups are always fresh (bots.ts): its memory is its folder, not the chat.
-  const fresh = (!!job.fresh || !!t.bot) && engineOf(getProvider(t.provider)) === 'claude' && !t.incognito;
+  const fresh = (!!job.fresh || !!t.bot) && !t.incognito;
   let prompt = job.prompt + gateNote + quietNote(ownerName(t), getSettings(t.owner ?? null).quietFyi);
   // The nightly retro job is the nightly care run too (docs/care.md): its care steps go along, for the job's owner.
   const care = isRetroJob(job.prompt) && careForJob(job.prompt, t.owner ?? null) ? careNightlyNote({ n: ownerName(t), reports: getSettings(t.owner ?? null).careReports, server: isServer(), repo: reportRepo(), kit: retroKit() }) : '';
@@ -5409,8 +5556,8 @@ function startRun(taskId: string, job: WorkflowJob, gateNote: string) {
     const connectors = t.bot ? null : jobConnectors(job.connectors);
     const input = [gateNote.trim(), t.bot ? budgetLine(t.bot) : ''].filter(Boolean).join('\n\n');
     updateTask(taskId, { freshRun: { jobId: job.id, sessionId: null, lastUuid: null, ...(model ? { model } : {}), startedAt: Date.now(), ...(input ? { input } : {}), ...(connectors ? { connectors } : {}) }, freshSince: t.freshSince ?? Date.now() });
-    const kept = t.bot && fs.existsSync(stateFileOf(t, job.id)) ? `This routine also has its own state file from before it joined you: ${statePath(taskId, job.id)}. Read it first and keep it current.\n\n` : '';
-    prompt = (t.bot ? botNote({ id: t.id, title: t.title, bot: t.bot }, ownerName(t), connectors, botNames(t), botPeers(t)) + kept : freshRunNote(t.title, statePath(taskId, job.id), ownerName(t), connectors)) + job.prompt + quietNote(ownerName(t), getSettings(t.owner ?? null).quietFyi) + care;
+    const kept = t.bot && fs.existsSync(stateFileOf(t, job.id)) ? `This routine also has its own state file from before it joined you: ${statePathOf(t, job.id)}. Read it first and keep it current.\n\n` : '';
+    prompt = (t.bot ? botNote({ id: t.id, title: t.title, bot: t.bot }, ownerName(t), connectors, botNames(t), botPeers(t)) + kept : freshRunNote(t.title, statePathOf(t, job.id), ownerName(t), connectors)) + job.prompt + quietNote(ownerName(t), getSettings(t.owner ?? null).quietFyi) + care;
   } else if (runModelOf(job, !!t.route)) runModels.set(taskId, runModelOf(job, !!t.route)!);
   void send(taskId, prompt, 'continue', 'system');
 }
@@ -5501,7 +5648,16 @@ const JOB_TITLE_SYSTEM = 'You name scheduled jobs. Answer with only a short name
 /** The absolute path of a job's state file (statePath) in the task owner's home. */
 export function stateFileOf(t: Pick<Task, 'id' | 'owner'>, jobId: string): string {
   const p = t.owner ? getPerson(t.owner) : null;
-  return statePath(t.id, jobId).replace(/^~/, p ? personHome(p) : os.homedir());
+  return statePathOf(t, jobId).replace(/^~/, p ? personHome(p) : os.homedir());
+}
+
+/** A job's state file as the agent sees it ("~/..."): the old `~/.claude/workflow-state` file while only that one
+ *  exists, else the provider-agnostic `~/.taskdesk/workflow-state` one. */
+export function statePathOf(t: Pick<Task, 'id' | 'owner'>, jobId: string): string {
+  const p = t.owner ? getPerson(t.owner) : null;
+  const home = p ? personHome(p) : os.homedir();
+  const now = statePath(t.id, jobId), old = legacyStatePath(t.id, jobId);
+  return !fs.existsSync(now.replace(/^~/, home)) && fs.existsSync(old.replace(/^~/, home)) ? old : now;
 }
 
 export async function nameJobs(taskId?: string): Promise<void> {

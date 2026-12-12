@@ -36,7 +36,15 @@ test('unsupported says why, in words, and null when the engine can', () => {
       else assert.match(why!, /My provider/);
     }
   assert.equal(unsupported('codex', 'rewind', 'Codex'), null);
+  assert.equal(unsupported('antigravity', 'rewind', 'Gemini'), null);
   assert.equal(unsupported('antigravity', 'compact', 'Gemini'), null);
+  assert.equal(unsupported('acp', 'compact', 'ACP'), null);
+  assert.equal(unsupported('acp', 'rewind', 'ACP'), null);
+  assert.equal(unsupported('loop', 'rewind', 'Loop'), null);
+  for (const e of ENGINE_IDS) {
+    assert.equal(can(e, 'rewind'), true, `${e}.rewind`);
+    assert.equal(can(e, 'compact'), true, `${e}.compact`);
+  }
 });
 
 test('other places follow the engine caps, then the address', (t) => {

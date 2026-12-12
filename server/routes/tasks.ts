@@ -1,4 +1,5 @@
 // Tasks: the list, a new task, and everything done to one task (reply, cards, model, place, archive, terminals, …).
+import path from 'node:path';
 import { claudeOptions, parseTraits, triggerDetail, type OptionDescriptor, type Traits } from '../../web/modeloptions.ts';
 import { pinsAfter } from '../../web/pins.ts';
 import { promptTitle } from '../firsttitle.ts';
@@ -20,7 +21,7 @@ import { FileError, changesOf, readPath, writePath } from '../taskfiles.ts';
 import { jobZone, timeLabel, zoneOrNull } from '../cronzone.ts';
 import { askSmall, nextCron, stateFileOf, cancelQueued, runJobNow, sendNow, forkAt, handoverNote, laterTitle, renameForLater, rewind, rewindPreview, retryVoiceMessage, cancelVoiceMessage, send, startHeld, stop, isRunning, summarize } from '../runner.ts';
 import { ownerName } from '../tools.ts';
-import { engineOf, getProvider, runsElsewhere, inferProvider, listProviders, providerModels, label as modelLabel } from '../providers.ts';
+import { engineOf, getProvider, runsElsewhere, inferProvider, listProviders, providerModels, providerStatus, label as modelLabel } from '../providers.ts';
 import { unsupported } from '../engines.ts';
 import { autoStart, defaultProvider, subscriptionOf } from '../modelready.ts';
 import { afterCardCommand, explainText, withNote } from '../asks.ts';
@@ -216,6 +217,19 @@ async function slashData(task: Task, name: SlashOutName): Promise<SlashData> {
       const list = await listAccounts().catch(() => []);
       const a = list.find((x) => task.account && (x.email === task.account || String(x.n) === task.account)) ?? list.find((x) => x.active) ?? null;
       d.limits = a ? { email: a.email, plan: a.plan || undefined, fiveHour: a.usage?.fiveHour ?? null, sevenDay: a.usage?.sevenDay ?? null, noFiveHour: a.usage?.noFiveHour } : null;
+    } else {
+      const st = await providerStatus(provided, task.owner ?? currentPerson()).catch(() => null);
+      if (st?.usage?.length) {
+        const w5 = st.usage.find((u) => u.window === '5h') ?? st.usage.find((u) => u.window === 'day') ?? null;
+        const w7 = st.usage.find((u) => u.window === 'week') ?? st.usage.find((u) => u.window === 'month') ?? null;
+        d.limits = {
+          email: st.email || provided.name,
+          plan: provided.name,
+          fiveHour: w5 ? { pct: w5.pct, resetsAt: w5.resetsAt } : null,
+          sevenDay: w7 ? { pct: w7.pct, resetsAt: w7.resetsAt } : null,
+          noFiveHour: !w5,
+        };
+      }
     }
     flushUsage(false);
     const mine = loadRows(task.createdAt).filter((r) => r.task === task.id);
@@ -1127,7 +1141,8 @@ export function register(router: Router) {
           const want = body.provider ? String(body.provider) : inferProvider(body.model, current);
           if (!listProviders().some((x) => x.id === want)) return json(res, 400, { error: `No provider "${want}".` });
           const p = getProvider(want);
-          if (task.incognito && p.kind !== 'claude') return json(res, 400, { error: INCOGNITO_ONLY_HERE });
+          const noIncog = task.incognito ? unsupported(engineOf(p), 'incognito', p.name) : null;
+          if (noIncog) return json(res, 400, { error: noIncog });
           const model = await modelFor(p, body.model);
           if (model === null) return json(res, 400, { error: `Pick a model for ${p.name} first.` });
           // A move off Claude (or off a flat-rate fallback of Claude) at a usage limit is for the limit only: the task comes back when an account has room.
@@ -1422,7 +1437,8 @@ export function register(router: Router) {
           // Its state file (statePath) moves with it, so the routine goes on where it was.
           // Multiplayer: the file is in the owner's home, so the move runs as the owner (this service may not write there).
           const from = stateFileOf(task, job.id);
-          const to = stateFileOf(into, job.id);
+          // Same folder as now (the old ~/.claude one or ~/.taskdesk), so the folder exists and stateFileOf finds it.
+          const to = path.join(path.dirname(from), path.basename(stateFileOf(into, job.id)));
           const owner = isMultiplayer() && task.owner ? getPerson(task.owner) : null;
           try {
             if (owner) {
@@ -1634,10 +1650,15 @@ export function register(router: Router) {
           return json(res, 200, { terminalId: track(ctx, openTerminal({ cwd: task.cwd, taskId: task.id })) });
         }
         if (action === 'open-claude') {
-          // A real terminal with the same session, for when the person wants the full Claude Code TUI.
+          // A real terminal with the same session, for when the person wants the provider's interactive CLI.
           if (!task.sessionId) return json(res, 400, { error: 'The session has not started yet.' });
+          const p = getProvider(task.provider);
+          const eng = engineOf(p);
+          const sid = `'${task.sessionId.replace(/'/g, "'\\''")}'`;
+          const command = eng === 'claude' ? `claude --resume ${sid}` : eng === 'codex' ? `codex resume ${sid}` : eng === 'antigravity' ? `agy --conversation ${sid}` : null;
+          if (!command) return json(res, 400, { error: `${p.name} has no interactive CLI to resume this session in. Open a regular terminal (T) instead.` });
           stop(task.id);
-          const id = openTerminal({ cwd: task.cwd, taskId: task.id, command: `claude --resume ${task.sessionId}` });
+          const id = openTerminal({ cwd: task.cwd, taskId: task.id, command });
           return json(res, 200, { terminalId: track(ctx, id) });
         }
       }
