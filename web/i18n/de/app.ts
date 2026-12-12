@@ -206,6 +206,7 @@ export const DE_APP: Record<string, string> = {
   'Remove from favorites': 'Aus Favoriten entfernen',
   'Search models...': 'Modelle suchen …',
   'No favorites yet': 'Noch keine Favoriten',
+  'Last used': 'Zuletzt verwendet',
   'No models found': 'Keine Modelle gefunden',
   'No effort levels': 'Keine Aufwandsstufen',
   'Open provider setup': 'Anbieter einrichten',

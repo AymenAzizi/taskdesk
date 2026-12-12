@@ -7,7 +7,7 @@ export const FAV = '★';
 export type Fav = { provider: string; model: string };
 export const favKey = (f: Fav) => `${f.provider}\u0000${f.model}`;
 
-export type PickRow = { kind: 'model'; provider: string; id: string; label: string; isDefault?: boolean; typed?: boolean } | { kind: 'more'; provider: string; open: boolean };
+export type PickRow = { kind: 'model'; provider: string; id: string; label: string; isDefault?: boolean; typed?: boolean; recent?: boolean } | { kind: 'more'; provider: string; open: boolean };
 
 /** Rows of a provider tab before "Show more" (T3 folds legacy models; we fold the long tail of big lists). */
 export const SHOWN = 8;
@@ -58,8 +58,10 @@ export function score(words: string[], fields: string[], fav: boolean): number |
 
 export function rowsFor(o: {
   models: Model[];
-  providers: Pick<ProviderStatus, 'id' | 'name' | 'kind'>[];
+  providers: (Pick<ProviderStatus, 'id' | 'name' | 'kind'> & { ready?: boolean })[];
   favs: Fav[];
+  /** The last picks on this device, newest first (Favorites also shows each provider's last one). */
+  recents?: Fav[];
   tab: string;
   q: string;
   open: Set<string>;
@@ -100,7 +102,24 @@ export function rowsFor(o: {
       .map((f, i) => ({ f, i, m: allModels.find((m) => m.provider === f.provider && m.id === f.model) }))
       .sort((a, b) => (order.get(a.f.provider) ?? 0) - (order.get(b.f.provider) ?? 0) || (a.m ? allModels.indexOf(a.m) : 1e6 + a.i) - (b.m ? allModels.indexOf(b.m) : 1e6 + b.i))
       .map(({ f, m }): PickRow => (m ? row(m) : { kind: 'model', provider: f.provider, id: f.model, label: f.model }));
-    return [...(o.auto ? [AUTO_ROW] : []), ...favRows];
+    // Then, per provider that is ready, its last used model and its recommended one (when not a favourite already).
+    const seen = new Set(favRows.map((r) => (r.kind === 'model' ? favKey({ provider: r.provider, model: r.id }) : '')));
+    const more: PickRow[] = [];
+    const add = (r: PickRow & { kind: 'model' }) => {
+      const k = favKey({ provider: r.provider, model: r.id });
+      if (seen.has(k)) return;
+      seen.add(k);
+      more.push(r);
+    };
+    for (const p of o.providers) {
+      if (p.ready === false) continue;
+      const last = o.recents?.find((f) => f.provider === p.id);
+      const lastModel = last && allModels.find((m) => m.provider === p.id && m.id === last.model);
+      if (lastModel || (last && !isAntigravity(p.id))) add({ ...(lastModel ? (row(lastModel) as PickRow & { kind: 'model' }) : { kind: 'model', provider: p.id, id: last!.model, label: last!.model }), recent: true });
+      const rec = models.find((m) => m.provider === p.id && (m.isDefault || !m.id));
+      if (rec) add(row(rec) as PickRow & { kind: 'model' });
+    }
+    return [...(o.auto ? [AUTO_ROW] : []), ...favRows, ...more];
   }
   const mine = models.filter((m) => m.provider === o.tab);
   const sorted = [...mine.filter((m) => m.isDefault), ...mine.filter((m) => !m.isDefault && isFav(m)), ...mine.filter((m) => !m.isDefault && !isFav(m))];
@@ -108,6 +127,26 @@ export function rowsFor(o: {
   // The current model stays visible when folded.
   const open = o.open.has(o.tab) || sorted.findIndex((m) => m.provider === o.current.provider && m.id === o.current.model) >= SHOWN;
   return [...(open ? sorted : sorted.slice(0, SHOWN)).map(row), { kind: 'more', provider: o.tab, open }];
+}
+
+// ---- The last picks on this device, newest first (Favorites shows each provider's last one) ----
+
+const RECENT_KEY = 'model-recent';
+export function readRecents(): Fav[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');
+    return Array.isArray(v) ? v.filter((f) => f && typeof f.provider === 'string' && typeof f.model === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+export function saveRecent(p: Fav) {
+  if (p.provider === 'auto') return;
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify([p, ...readRecents().filter((f) => favKey(f) !== favKey(p))].slice(0, 20)));
+  } catch {
+    // storage blocked
+  }
 }
 
 // ---- The last picks per model on this device (they go with the next pick of that model) ----
