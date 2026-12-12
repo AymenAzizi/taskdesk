@@ -61,7 +61,7 @@ import { accountProblemHit, accountReadyFor, claudeRoomFor, accountWorked, check
 import { AUTH_ERROR, accountProblem, autoSwitchOn } from './serveraccounts.ts';
 import { NO_MODEL_TEXT, loginFailure } from './loginfail.ts';
 import { caps, hubName, isServer } from './mode.ts';
-import { boxFor, incognitoAvailable, INCOGNITO_CONTINUE, INCOGNITO_HOME, INCOGNITO_ONLY_HERE, INCOGNITO_UPLOADS } from './incognito.ts';
+import { boxFor, incognitoAvailable, incognitoEngineProblem, INCOGNITO_CONTINUE, INCOGNITO_HOME, INCOGNITO_ONLY_HERE, INCOGNITO_UPLOADS } from './incognito.ts';
 import { privateMacServers, privateMode, privateServers, privateSettings } from './private.ts';
 import { isServerAccount, privateServerLogin, reportServerAccount, serverAccountName } from './privatelogin.ts';
 import { CHAT_WINDOW, FULL_WINDOW, cleanEnv, compactEnv, taskCompactEnv } from './env.ts';
@@ -1565,6 +1565,8 @@ async function runTurn(task0: Task, text: string, mode: Mode, by: UserBy, askId?
       const noIncog = unsupported(engineOf(provider), 'incognito', provider.name);
       if (isRemote(place) || isMacPlace(place)) throw new Error(INCOGNITO_ONLY_HERE);
       if (noIncog) throw new Error(noIncog);
+      const old = incognitoEngineProblem(engineOf(provider), provider.name);
+      if (old) throw new Error(old);
     }
     if (isMultiplayer()) {
       // Multiplayer runs Claude Code as the owner's Linux user on this server, with the owner's Claude account.
@@ -2129,7 +2131,12 @@ function codexClient(task: Task, p: Provider, extra: Record<string, unknown> = {
   const owner = isMultiplayer() ? taskOwner(task) : null;
   const key = readSharedKeyFor(p, owner?.id ?? null).key;
   const env = codexEnv(!owner && !key);
-  if (owner) {
+  if (owner && task.incognito) {
+    // Incognito (incognito.ts): Codex in the task's box with only the provider's API key; its ChatGPT sign-in is never
+    // copied into a box (a refresh there would end the person's own). No connectors, so no token.
+    if (!key) throw new Error(`${p.name} runs in an incognito task only with an OpenAI API key (⇧A → ${p.name} → API key). Its ChatGPT sign-in stays out of the box.`);
+    Object.assign(env, { TASKDESK_CODEX_USER: owner.linuxUser, TASKDESK_CODEX_UNIT: unit, TASKDESK_CODEX_CWD: INCOGNITO_HOME, TASKDESK_CODEX_BOX: boxFor(task.id) });
+  } else if (owner) {
     if (!codexCli()) throw new Error('Codex is not installed on this server (scripts/install-codex.sh).');
     // TASKDESK_MCP_TOKEN: the task's token for its connectors (env_http_headers), a secret of the unit, never argv.
     Object.assign(env, { TASKDESK_CODEX_USER: owner.linuxUser, TASKDESK_CODEX_UNIT: unit, TASKDESK_CODEX_CWD: task.cwd, TASKDESK_MCP_TOKEN: mcpTokenFor(task.id) });
@@ -2140,7 +2147,9 @@ function codexClient(task: Task, p: Provider, extra: Record<string, unknown> = {
   }
   // Another Codex account (accountOf): its own folder. Shared server: the wrapper's --account (codexas.ts); here CODEX_HOME.
   const account = accountOf(p);
-  if (account && owner) env.TASKDESK_CODEX_ACCOUNT = account;
+  if (task.incognito) {
+    // The box has its own CODEX_HOME (its home); no account of the person goes in.
+  } else if (account && owner) env.TASKDESK_CODEX_ACCOUNT = account;
   else Object.assign(env, codexAccountEnv(account));
   const client = new Codex({
     codexPathOverride: owner ? CODEX_AS : (codexBin() ?? undefined),
@@ -2168,8 +2177,10 @@ const CODEX_AS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'codexa
 
 async function codexTurn(task: Task, run: Run, provider: Provider, message: string) {
   run.inbox.close();
+  // Incognito (incognito.ts): no connectors, no taskdesk tools, no instructions; the box's home is the folder.
+  const incog = !!task.incognito;
   // The same connectors as a Claude Code session of this task, through Taskdesk's endpoint.
-  const names = await engineServers(task, run);
+  const names = incog ? [] : await engineServers(task, run);
   // The SDK hands its config to the CLI as `--config` arguments, which every local user can read (ps, the unit's
   // ExecStart). So nothing private goes there on a shared server: the task's token reaches Codex as an env variable
   // (env_http_headers; codexas.ts passes it to the unit as a secret on stdin), and the instructions go into the first
@@ -2180,8 +2191,8 @@ async function codexTurn(task: Task, run: Run, provider: Provider, message: stri
   const connectors = Object.fromEntries(names.map((n) => [n, { url: engineUrl(task.id, n), http_headers: headers, ...auth, tool_timeout_sec: 3600, startup_timeout_sec: 30, default_tools_approval_mode: 'approve' }]));
   run.unit = unitForTask(task.id);
   const instructions = agentAppend(ownerName(task), agentDevices(task), CODEX_WORDS) + (task.channel === 'whatsapp' ? whatsappNote(ownerName(task), chatNotesShown(task.owner ?? null, homeOf(task)), agentDevices(task), linkedLabels(task.owner ?? null)) : '') + (task.bot && !task.channel ? botChatNote({ id: task.id, bot: task.bot }, ownerName(task)) : !run.fresh ? nonBotScheduleNote(task, ownerName(task)) : '') + inboxAppend(task) + (await memoryText(task, whoOf(task))) + CODEX_NOTE;
-  if (shared && !task.sessionId) message = `<developer_instructions>\n${instructions}\n</developer_instructions>\n\n${message}`;
-  const relayed = shared && engineRelayOn();
+  if (shared && !task.sessionId && !incog) message = `<developer_instructions>\n${instructions}\n</developer_instructions>\n\n${message}`;
+  const relayed = shared && engineRelayOn() && !incog;
   // The person's picks of the model's options (web/modeloptions.ts codexOptions): reasoning level and service tier.
   // Plain words only: the SDK puts the level into a `--config` argument as it is.
   const pick = (v: unknown) => (typeof v === 'string' && /^[a-z][a-z0-9_-]{0,39}$/i.test(v) ? v : undefined);
@@ -2195,14 +2206,14 @@ async function codexTurn(task: Task, run: Run, provider: Provider, message: stri
   const { client: codex, metered } = codexClient(task, provider, {
     ...(shared ? {} : { developer_instructions: instructions }),
     ...(serviceTier && serviceTier !== 'default' ? { service_tier: serviceTier } : {}),
-    mcp_servers: {
+    mcp_servers: incog ? {} : {
       ...connectors,
       taskdesk: { url: `http://127.0.0.1:${PORT}/mcp/${task.id}`, http_headers: headers, ...auth, tool_timeout_sec: 3600, startup_timeout_sec: 20, default_tools_approval_mode: 'approve' },
     },
   }, run.unit, relayed);
   const opts: ThreadOptions = {
     model: task.model || undefined,
-    workingDirectory: task.cwd,
+    workingDirectory: incog ? INCOGNITO_HOME : task.cwd,
     skipGitRepoCheck: true,
     sandboxMode: 'danger-full-access',
     approvalPolicy: 'never',
@@ -2259,6 +2270,8 @@ function codexAppServer(task: Task, provider: Provider, operation = 'context') {
   const owner = isMultiplayer() ? taskOwner(task) : null;
   const key = readKeyFor(provider.key, owner?.id ?? null);
   const credentials: Record<string, string> = key ? { CODEX_API_KEY: key } : {};
+  // Incognito: in the task's box, where its threads are (incognito.ts).
+  if (owner && task.incognito) return runAs(owner, 'incognito', args, { cwd: INCOGNITO_HOME, unit: unitForTask(`${operation}-${task.id}`), secrets: credentials, box: boxFor(task.id), engine: 'codex' });
   return owner
     ? runAs(owner, 'codex', args, { cwd: task.cwd, unit: unitForTask(`${operation}-${task.id}`), secrets: credentials, tmp: tmpKeyForTask(task.id) })
     : spawn(bin, args, { cwd: task.cwd, env: { ...codexEnv(!key), ...credentials }, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -2718,6 +2731,7 @@ type AcpFlavor = {
  *  turn's agy (`run`) runs under the relay where the server has it: the turn outlives a restart of the service. */
 function agyProcess(task: Task, run: Run | null, unit = unitForTask(task.id)): AcpProc {
   const args = ['acp', '--dangerously-skip-permissions'];
+  if (task.incognito) return incognitoAgent(task, run, unit, 'agy', args);
   if (isMultiplayer()) {
     const owner = taskOwner(task);
     if (run) run.unit = unit;
@@ -2744,6 +2758,20 @@ function agyProcess(task: Task, run: Run | null, unit = unitForTask(task.id)): A
   return spawn(bin, args, { cwd: task.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
 }
 
+/**
+ * An ACP agent of an incognito task (incognito.ts): in the task's box through the wrapper's `--engine`, as the box's
+ * user, with only the provider's own key (and, for Antigravity, the copy of the person's Google sign-in the wrapper
+ * puts in the box). Never under the relay: an incognito turn keeps the old drain.
+ */
+function incognitoAgent(task: Task, run: Run | null, unit: string, engine: 'agy' | `acp-${string}`, args: string[]): AcpProc {
+  const owner = taskOwner(task);
+  if (run) run.unit = unit;
+  const provider = getProvider(task.provider);
+  const secrets = agentKeyEnv(provider, task.owner ?? null);
+  const account = engine === 'agy' ? accountOf(provider) : undefined;
+  return runAs(owner, 'incognito', args, { cwd: INCOGNITO_HOME, unit, box: boxFor(task.id), engine, ...(secrets ? { secrets } : {}), ...(account ? { account } : {}) });
+}
+
 const AGY: AcpFlavor = { name: 'Antigravity', spec: null, process: agyProcess, note: AGY_NOTE, words: engineWords('Google Antigravity', 'update_steps') };
 
 /** An agent of the acp kind: as the owner through the wrapper's mode acp-<id> (their own sign-in), else as this user.
@@ -2754,6 +2782,7 @@ function acpFlavor(spec: AcpAgentSpec): AcpFlavor {
     name: spec.label,
     spec,
     process: (task, run, unit = unitForTask(task.id)) => {
+      if (task.incognito) return incognitoAgent(task, run, unit, wrapperMode(spec.id) as `acp-${string}`, spec.args);
       if (isMultiplayer() && run) run.unit = unit;
       const env = agentKeyEnv(getProvider(task.provider), task.owner ?? null);
       const relay = !!run && engineRelayOn() && wrapperHasAcpRelay();
@@ -2954,12 +2983,14 @@ async function acpTurn(task: Task, run: Run, provider: Provider, message: string
   const compactBefore = compact
     ? task.reportedContext?.provider === provider.id ? task.reportedContext.used : 0
     : undefined;
+  // Incognito (incognito.ts): no connectors, no taskdesk tools, no instructions; the box's home is the folder.
+  const incog = !!task.incognito;
   // The same connectors as a Claude Code session of this task, through Taskdesk's endpoint (stdio bridges).
-  const names = await engineServers(task, run);
+  const names = incog ? [] : await engineServers(task, run);
   // Another place (an SSH machine): the agent runs there in the task's folder, its tools come back through SSH.
   const place = placeOf(task);
-  const away = isRemote(place) ? await remoteAcp(task, place, flavor, provider) : isMacPlace(place) ? await computerAcp(task, place, flavor, provider) : null;
-  const cwd = away?.cwd ?? task.cwd;
+  const away = incog ? null : isRemote(place) ? await remoteAcp(task, place, flavor, provider) : isMacPlace(place) ? await computerAcp(task, place, flavor, provider) : null;
+  const cwd = incog ? INCOGNITO_HOME : (away?.cwd ?? task.cwd);
   const start = (): AcpProc => (away ? away.spawn() : flavor.process(task, run));
   let child: AcpProc;
   try {
@@ -2992,17 +3023,17 @@ async function acpTurn(task: Task, run: Run, provider: Provider, message: string
       acp = acpClient(child, updates, flavor.name, () => loading);
       initRes = await init();
     }
-    const token = isMultiplayer() ? mcpTokenFor(task.id) : null;
+    const token = isMultiplayer() && !incog ? mcpTokenFor(task.id) : null;
     // connectors first, then the taskdesk tools, then the task's connectors (agy shows only part of the tools, in order).
     // On another place: `node` there, and the address goes through its socket (always with the task's token).
     const node = away?.node ?? process.execPath;
     const tok = away ? mcpTokenFor(task.id) : token;
     const url = (n?: string) => (away?.url ? away.url(n) : n ? engineUrl(task.id, n) : `http://127.0.0.1:${PORT}/mcp/${task.id}`);
     const bridge = (n: string) => bridgeServer(node, url(n), tok, n, away?.sock);
-    const mcpServers = [...names.filter((n) => n === CALLER).map(bridge), bridgeServer(node, url(), tok, 'taskdesk', away?.sock), ...names.filter((n) => n !== CALLER).map(bridge)];
-    const append = agentAppend(ownerName(task), agentDevices(task), flavor.words) + (away ? agentPlaceNote(place, task.cwd, cwd, flavor.name, ownerName(task)) : '') + (task.channel === 'whatsapp' ? whatsappNote(ownerName(task), chatNotesShown(task.owner ?? null, homeOf(task)), agentDevices(task), linkedLabels(task.owner ?? null)) : '') + (task.bot && !task.channel ? botChatNote({ id: task.id, bot: task.bot }, ownerName(task)) : !run.fresh ? nonBotScheduleNote(task, ownerName(task)) : '') + inboxAppend(task) + (await memoryText(task, whoOf(task))) + flavor.note;
+    const mcpServers = incog ? [] : [...names.filter((n) => n === CALLER).map(bridge), bridgeServer(node, url(), tok, 'taskdesk', away?.sock), ...names.filter((n) => n !== CALLER).map(bridge)];
+    const append = incog ? '' : agentAppend(ownerName(task), agentDevices(task), flavor.words) + (away ? agentPlaceNote(place, task.cwd, cwd, flavor.name, ownerName(task)) : '') + (task.channel === 'whatsapp' ? whatsappNote(ownerName(task), chatNotesShown(task.owner ?? null, homeOf(task)), agentDevices(task), linkedLabels(task.owner ?? null)) : '') + (task.bot && !task.channel ? botChatNote({ id: task.id, bot: task.bot }, ownerName(task)) : !run.fresh ? nonBotScheduleNote(task, ownerName(task)) : '') + inboxAppend(task) + (await memoryText(task, whoOf(task))) + flavor.note;
     // agy takes a system prompt through `_meta`; other agents get the instructions in the first message of a session.
-    const meta = spec ? {} : { _meta: { antigravity: { systemPrompt: { append } } } };
+    const meta = spec || incog ? {} : { _meta: { antigravity: { systemPrompt: { append } } } };
     let sess: AcpSession = {};
     let resumed = false;
     const way = spec ? resumeWay(initRes) : 'resume';
@@ -3029,7 +3060,7 @@ async function acpTurn(task: Task, run: Run, provider: Provider, message: string
       if (!sessionId) throw new Error(`${flavor.name} started no session.`);
       if (run.fresh) saveSession(task.id, { sessionId });
       else updateTask(task.id, { sessionId, sessionProvider: provider.id, sessionPlace: placeOf(task).id, reportedContext: undefined });
-      if (spec) message = withInstructions(append, message);
+      if (spec && !incog) message = withInstructions(append, message);
     }
     const sid = sessionId!;
     const call = async (c: AcpCall) => {
@@ -3140,7 +3171,7 @@ async function acpOneShot(task: Task, prompt: string, flavor: AcpFlavor, signal?
   signal?.addEventListener('abort', kill, { once: true });
   try {
     await acp.request('initialize', { protocolVersion: 1, clientCapabilities: {} });
-    const s = await acp.request<AcpSession & { sessionId: string }>('session/new', { cwd: task.cwd, mcpServers: [] });
+    const s = await acp.request<AcpSession & { sessionId: string }>('session/new', { cwd: task.incognito ? INCOGNITO_HOME : task.cwd, mcpServers: [] });
     // Read only: a read-only mode when the session has one, and every permission request is rejected (above).
     if (flavor !== AGY) for (const c of readOnlyCalls(s, s.sessionId)) await acp.request(c.method, c.params).catch(() => null);
     const want = opts.model ?? task.model;
@@ -3965,7 +3996,7 @@ async function oneShot(task: Task, o: { system: string; prompt: string; readFile
   if (engineOf(p) === 'loop') return loopOneShot(o.model ? { ...task, model: o.model } : task, p, o);
   if (engineOf(p) === 'codex') {
     const model = (o.model ?? (await fastModel()) ?? task.model) || undefined;
-    const thread = codexClient(task, p, {}, `td-judge-${randomUUID().replace(/-/g, '').slice(0, 16)}`).client.startThread({ model, workingDirectory: task.cwd, skipGitRepoCheck: true, sandboxMode: 'read-only', approvalPolicy: 'never' });
+    const thread = codexClient(task, p, {}, `td-judge-${randomUUID().replace(/-/g, '').slice(0, 16)}`).client.startThread({ model, workingDirectory: task.incognito ? INCOGNITO_HOME : task.cwd, skipGitRepoCheck: true, sandboxMode: 'read-only', approvalPolicy: 'never' });
     const r = await thread.run(`${o.system}\n\n${o.prompt}`, { signal: o.abort?.signal });
     return r.finalResponse;
   }

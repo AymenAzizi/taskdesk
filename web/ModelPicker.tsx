@@ -87,6 +87,7 @@ export function ModelPicker({
   onPick,
   onClose,
   only,
+  incognito,
   auto,
   className = 'pick right',
   docked,
@@ -101,6 +102,8 @@ export function ModelPicker({
   onClose: () => void;
   /** Show only this provider. */
   only?: string;
+  /** An incognito task: only providers whose engine has an incognito box (caps.incognito), and no Automatic. */
+  incognito?: boolean;
   /** Offer "Automatic" first (New task, New tasks use). */
   auto?: boolean;
   className?: string;
@@ -123,8 +126,8 @@ export function ModelPicker({
   const column = useRef<HTMLDivElement>(null);
   const rail = useRef<HTMLDivElement>(null);
 
-  const shownProviders = useMemo(() => providers.filter((p) => (!only || p.id === only) && (p.ready || p.id === current.provider || models.some((m) => m.provider === p.id))), [providers, only, current.provider, models]);
-  const rows = useMemo(() => rowsFor({ models, providers: shownProviders, favs, recents, tab, q, open, auto: !!auto && !only, current }), [models, shownProviders, favs, recents, tab, q, open, auto, only, current]);
+  const shownProviders = useMemo(() => providers.filter((p) => (!only || p.id === only) && (!incognito || (p.caps ? p.caps.incognito : p.id === 'claude')) && (p.ready || p.id === current.provider || models.some((m) => m.provider === p.id))), [providers, only, incognito, current.provider, models]);
+  const rows = useMemo(() => rowsFor({ models, providers: shownProviders, favs, recents, tab, q, open, auto: !!auto && !only && !incognito, current }), [models, shownProviders, favs, recents, tab, q, open, auto, only, incognito, current]);
   const tags = useMemo(() => kindTags(shownProviders), [shownProviders]);
   const pickable = rows.filter((r): r is Extract<PickRow, { kind: 'model' }> => r.kind === 'model');
   const name = (id: string) => providers.find((p) => p.id === id)?.name ?? id;
@@ -460,7 +463,7 @@ export function ModelTrigger({ task, align = 'end' }: { task: Task; align?: 'sta
               className=""
               docked
               auto={!task.incognito}
-              only={task.incognito ? 'claude' : undefined}
+              incognito={task.incognito}
               focusEffort={open === 'effort'}
               models={models}
               providers={providers}

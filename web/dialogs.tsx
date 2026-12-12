@@ -1113,13 +1113,13 @@ export function TaskModel({ task, onClose, onDone }: { task: Task; onClose: () =
   return (
     <Surface className="acct-dialog" onClose={onClose}>
         <h2>{tr('Model of this task')}</h2>
-        <p className="dialog-lede">{tr('Now: {model}.', { model: task.route && !task.provider ? (task.route.pick === 'pending' ? tr('Automatic') : tr('Automatic ({model})', { model: modelName(models, providers, { provider: 'claude', model: task.model }) })) : modelName(models, providers, { provider: task.provider ?? 'claude', model: task.model }) })} {task.incognito ? tr('An incognito task runs on Claude models only.') : tr('Another provider starts a new session with a handover of the chat.')}</p>
+        <p className="dialog-lede">{tr('Now: {model}.', { model: task.route && !task.provider ? (task.route.pick === 'pending' ? tr('Automatic') : tr('Automatic ({model})', { model: modelName(models, providers, { provider: 'claude', model: task.model }) })) : modelName(models, providers, { provider: task.provider ?? 'claude', model: task.model }) })} {task.incognito ? tr('An incognito task stays in its box: only agents that have one are listed.') : tr('Another provider starts a new session with a handover of the chat.')}</p>
         <div className="acct-models static">
           <ModelPicker
             className="pick"
             models={models}
             providers={providers}
-            only={task.incognito ? 'claude' : undefined}
+            incognito={task.incognito}
             auto
             current={task.route && !task.provider ? AUTO_PICK : { provider: task.provider ?? 'claude', model: task.model }}
             onClose={onClose}

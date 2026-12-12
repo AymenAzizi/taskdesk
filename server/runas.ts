@@ -33,7 +33,11 @@ export type RunAsMode = 'claude' | 'agy' | 'codex' | 'pty' | 'dev' | 'kit' | 'gi
 /** `tmp`: the task whose /tmp the unit gets (a key of tmpKeyForTask); default: the task of a task unit (tmpKeyOfUnit), null: a
  *  fresh private /tmp. `account`: another sign-in of the person for Codex or Antigravity (modes codex, agy, pty; the
  *  wrapper's --account). */
-export type RunAsOpts = { cwd: string; env?: Record<string, string>; secrets?: Record<string, string>; unit?: string; box?: string; relay?: boolean; tmp?: string | null; account?: string; sharedFrom?: string };
+/** `engine`: the agent in an incognito box (mode incognito; the wrapper's --engine, wrapperHasIncognitoEngines): claude
+ *  (default), agy, codex or acp-<id>; `account` there only with agy. */
+export type RunAsOpts = { cwd: string; env?: Record<string, string>; secrets?: Record<string, string>; unit?: string; box?: string; relay?: boolean; tmp?: string | null; account?: string; sharedFrom?: string; engine?: IncognitoEngine };
+/** An agent an incognito box can run. */
+export type IncognitoEngine = 'claude' | 'agy' | 'codex' | `acp-${string}`;
 /** An account id the wrapper takes (`--account`). */
 export const ACCOUNT_ID = /^(?=.{1,40}$)[a-z0-9]+(-[a-z0-9]+)*$/;
 /** The sudo process; `unit` is the systemd unit the command runs in (generated when opts.unit was not given). */
@@ -108,7 +112,10 @@ export function runAsCommand(person: RunAsPerson, mode: RunAsMode, argv: string[
   // An incognito box has a /tmp of its own: never the task's.
   const tmp = boxed ? null : opts.tmp === undefined ? tmpKeyOfUnit(unit) : opts.tmp;
   if (tmp && !TMP_KEY.test(tmp)) throw new Error(`runAs: bad tmp key ${tmp}`);
-  if (opts.account !== undefined && (!['codex', 'agy', 'pty'].includes(mode) || !ACCOUNT_ID.test(opts.account))) throw new Error(`runAs: bad account ${opts.account} for mode ${mode}`);
+  const engine = opts.engine ?? 'claude';
+  if (opts.engine !== undefined && (mode !== 'incognito' || !(['claude', 'agy', 'codex'].includes(engine) || (WRAPPER_MODES as string[]).includes(engine)))) throw new Error(`runAs: bad engine ${opts.engine} for mode ${mode}`);
+  const accountOk = ['codex', 'agy', 'pty'].includes(mode) || (mode === 'incognito' && engine === 'agy');
+  if (opts.account !== undefined && (!accountOk || !ACCOUNT_ID.test(opts.account))) throw new Error(`runAs: bad account ${opts.account} for mode ${mode}`);
   if (opts.sharedFrom !== undefined && (!['codex', 'agy'].includes(mode) || !USER.test(opts.sharedFrom))) throw new Error(`runAs: bad sharedFrom ${opts.sharedFrom} for mode ${mode}`);
   const envArgs: string[] = [];
   for (const [k, v] of Object.entries(opts.env ?? {})) {
@@ -119,11 +126,11 @@ export function runAsCommand(person: RunAsPerson, mode: RunAsMode, argv: string[
   }
   const lines: string[] = [];
   for (const [k, v] of Object.entries(opts.secrets ?? {})) {
-    if (!secretAllowed(mode, k)) throw new Error(`runAs: secret key not allowed: ${k}`);
+    if (!secretAllowed(mode === 'incognito' && engine !== 'claude' ? (engine as RunAsMode) : mode, k)) throw new Error(`runAs: secret key not allowed: ${k}`);
     if (!v || /[\0\r\n]/.test(v)) throw new Error(`runAs: secret ${k} is empty or has a newline`);
     lines.push(`${k}=${v}\n`);
   }
-  const args = ['-n', wrapperPath(), 'start', person.linuxUser, mode, unit, '--cwd', opts.cwd, ...(opts.box ? ['--box', opts.box] : []), ...envArgs];
+  const args = ['-n', wrapperPath(), 'start', person.linuxUser, mode, unit, '--cwd', opts.cwd, ...(opts.box ? ['--box', opts.box] : []), ...(engine !== 'claude' ? ['--engine', engine] : []), ...envArgs];
   if (lines.length) args.push('--secrets', String(lines.length));
   if (opts.relay) args.push('--relay');
   if (tmp && wrapperHasTaskTmp()) args.push('--tmp', tmp);
@@ -237,6 +244,15 @@ export function unitActive(unit: string): Promise<boolean> {
 export function wrapperHasIncognito(file = wrapperPath()): boolean {
   try {
     return fs.readFileSync(file, 'utf8').includes('incognito-put');
+  } catch {
+    return false;
+  }
+}
+
+/** The wrapper's incognito box runs other agents too (`--engine`; an older one only Claude Code). */
+export function wrapperHasIncognitoEngines(file = wrapperPath()): boolean {
+  try {
+    return fs.readFileSync(file, 'utf8').includes('(incognito-engines)');
   } catch {
     return false;
   }

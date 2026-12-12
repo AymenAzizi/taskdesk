@@ -333,7 +333,7 @@ export const DE_MESSENGERS: Record<string, string> = {
   "Now: {model}.": "Jetzt: {model}.",
   "Automatic": "Automatisch",
   "Automatic ({model})": "Automatisch ({model})",
-  "An incognito task runs on Claude models only.": "Eine Inkognito-Aufgabe läuft nur auf Claude-Modellen.",
+  "An incognito task stays in its box: only agents that have one are listed.": "Eine Inkognito-Aufgabe bleibt in ihrer Box: Nur Agenten, die eine haben, stehen hier.",
   "Another provider starts a new session with a handover of the chat.": "Ein anderer Anbieter startet eine neue Sitzung mit einer Übergabe des Chats.",
   "Model: {model}.": "Modell: {model}.",
   "Model {model} for “{title}”": "Modell {model} für „{title}“",

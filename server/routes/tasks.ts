@@ -37,7 +37,7 @@ import type { Ctx } from '../ctx.ts';
 import { actorPerson, can, ctxPerson, deniedMessage, dropMcpToken, insideHome, isAdmin, personHome, trackTerminal, type Action } from '../authz.ts';
 import { getPerson, isMultiplayer, type Person } from '../people.ts';
 import { purgeBox, purgeTaskTmp, runAs, stopRunAs, tmpKeyForTask, unitForTask, wrapperHasTaskTmp } from '../runas.ts';
-import { boxFor, incognitoAvailable, INCOGNITO_ONLY_HERE } from '../incognito.ts';
+import { boxFor, incognitoAvailable, incognitoEngineProblem, INCOGNITO_ONLY_HERE } from '../incognito.ts';
 import { keepSeparate, keepTogether, mergeMessage, proposeMacMove } from '../streams.ts';
 import { MAC_PLACE } from '../macplace.ts';
 import { AUTO_FOLDER, aboutFolder, facts, makeRepo, projectsRoot, readChoice, rules, within, type Candidate, type FolderChoice } from '../folderpick.ts';
@@ -793,9 +793,30 @@ export function register(router: Router) {
         const repeat = body.repeat === undefined || body.repeat === null ? null : repeatOf(body.repeat);
         if (repeat && 'error' in repeat) return json(res, 400, { error: repeat.error });
         if (repeat && (voice || body.incognito === true || body.channel || fromTodo)) return json(res, 400, { error: 'Repeat needs a written task (no voice message, incognito task or to-do).' });
-        // Incognito (incognito.ts): no folder, place or provider to pick. The agent runs in a box of its own.
+        // Incognito (incognito.ts): no folder or place to pick. The agent runs in a box of its own: Claude Code, or a
+        // provider whose engine has an incognito box (engines.ts) when the server's wrapper has it.
         if (body.incognito === true) {
           if (!me || !incognitoAvailable()) return json(res, 400, { error: 'Incognito tasks need a shared Taskdesk server with the incognito box.' });
+          const other = typeof body.provider === 'string' && body.provider && body.provider !== 'claude' && body.provider !== 'auto' && !isAuto(body) ? body.provider : null;
+          if (other) {
+            if (!listProviders().some((x) => x.id === other)) return json(res, 400, { error: `No provider "${other}".` });
+            const p = getProvider(other);
+            const no = unsupported(engineOf(p), 'incognito', p.name) ?? incognitoEngineProblem(engineOf(p), p.name);
+            if (no) return json(res, 400, { error: no });
+            const model = await modelFor(p, typeof body.model === 'string' ? body.model : undefined);
+            if (model === null) return json(res, 400, { error: `Pick a model for ${p.name} first.` });
+            const asked = typeof body.id === 'string' ? body.id : undefined;
+            const again = asked ? getTask(asked) : undefined;
+            if (again) return again.prompt === prompt && again.owner === origin(ctx).owner ? json(res, 200, again) : json(res, 409, { error: 'This task id is taken.' });
+            const task = createTask({ id: asked, prompt, cwd: personHome(me), provider: p.id, model, traits, incognito: true, ...(voice && !prompt ? { title: VOICE_TITLE } : {}), ...origin(ctx) });
+            // Antigravity signs in with the person's Google account: the box gets a copy of that sign-in (incognito.ts).
+            const google = engineOf(p) === 'antigravity' ? ` Only your Google sign-in for ${p.name} goes in with it, so it can work.` : '';
+            addEvent(task.id, { kind: 'status', text: `Incognito: the agent runs in an empty box. It knows nothing of you, your files or this server.${google}` });
+            if (voice) claimVoice(voice.id, task.id);
+            void sendAs(ctx, task.id, prompt, 'continue', undefined, undefined, voice ?? undefined);
+            void (voice ? voicePrompt(task.id, prompt, voice.id) : Promise.resolve()).then(() => summarize(task.id));
+            return json(res, 200, task);
+          }
           const claude = getProvider('claude');
           const autoIncognito = isAuto(body) || (!body.model && !getSettings().use);
           const model = autoIncognito ? ROUTE_START : await modelFor(claude, typeof body.model === 'string' && body.model && inferProvider(body.model, 'claude') === 'claude' ? body.model : getSettings().use?.provider === 'claude' ? getSettings().use?.model : undefined);
@@ -1141,7 +1162,7 @@ export function register(router: Router) {
           const want = body.provider ? String(body.provider) : inferProvider(body.model, current);
           if (!listProviders().some((x) => x.id === want)) return json(res, 400, { error: `No provider "${want}".` });
           const p = getProvider(want);
-          const noIncog = task.incognito ? unsupported(engineOf(p), 'incognito', p.name) : null;
+          const noIncog = task.incognito ? (unsupported(engineOf(p), 'incognito', p.name) ?? incognitoEngineProblem(engineOf(p), p.name)) : null;
           if (noIncog) return json(res, 400, { error: noIncog });
           const model = await modelFor(p, body.model);
           if (model === null) return json(res, 400, { error: `Pick a model for ${p.name} first.` });
