@@ -208,6 +208,8 @@ export async function addConnector(input, { name: wanted, account, email, client
         const base = label && name.endsWith(`-${label}`) ? name.slice(0, -(label.length + 1)) : name
         const key = n => `${up(base)}_${up(n)}${label ? `_${up(label)}` : ''}`
         for (const h of found.headers) {
+          // A plain header with a fixed value is not a secret: keep it as it is.
+          if (!secretHeaders.includes(h) && !/^authorization$/i.test(h.name)) { c.headers[h.name] = h.value ?? ''; continue }
           const vars = [...(h.value ?? '').matchAll(/\{([^}]+)\}/g)].map(m => m[1])
           // "Authorization" with no template is a bearer token: store just the token.
           if (vars.length) c.headers[h.name] = h.value.replace(/\{([^}]+)\}/g, (_, n) => `\${${key(n)}}`)
