@@ -11,7 +11,7 @@ import { DATA_DIR } from './store.ts';
 import { cleanEnv } from './env.ts';
 import { isServer } from './mode.ts';
 import { getPerson, isMultiplayer } from './people.ts';
-import { runAs, type RunAsChild } from './runas.ts';
+import { engineRelay, runAs, type RunAsChild } from './runas.ts';
 import { Acp, rejectPermission, type AcpChild } from './antigravity.ts';
 import { ACP_SIGNED_OUT, agentEnv, learn, wrapperMode, type AcpAgentSpec, type AcpSession, type Learned } from './acpagents.ts';
 import type { OptionDescriptor } from '../web/modeloptions.ts';
@@ -40,11 +40,13 @@ export type AcpProcess = AcpChild & { exitCode: number | null; signalCode: NodeJ
  * Starts the agent's ACP server: as `person` through the wrapper (shared server; the wrapper sets its env and starts
  * its pinned file), else as this user with the service's keys left out. `args` default to the spec's.
  */
-export function acpSpawn(spec: AcpAgentSpec, person: string | null | undefined, o: { cwd?: string; unit?: string; args?: string[]; env?: Record<string, string> } = {}): AcpProcess {
+export function acpSpawn(spec: AcpAgentSpec, person: string | null | undefined, o: { cwd?: string; unit?: string; args?: string[]; env?: Record<string, string>; relay?: boolean } = {}): AcpProcess {
   const args = o.args ?? spec.args;
   if (perPerson()) {
     const who = person ? getPerson(person) : undefined;
     if (!who) throw new Error('No person to run as.');
+    // A turn under the relay (runner.ts acpFlavor): the agent outlives a restart of the service.
+    if (o.relay && o.unit) return engineRelay(who, wrapperMode(spec.id), args, { cwd: o.cwd ?? homeOf(who.linuxUser), unit: o.unit, ...(o.env ? { secrets: o.env } : {}) }) as unknown as AcpProcess;
     // `o.env`: the person's own key for this agent (providers.ts agentKeyEnv), a secret on stdin, never argv.
     return runAs(who, wrapperMode(spec.id), args, { cwd: o.cwd ?? homeOf(who.linuxUser), ...(o.unit ? { unit: o.unit } : {}), ...(o.env ? { secrets: o.env } : {}) }) as RunAsChild;
   }

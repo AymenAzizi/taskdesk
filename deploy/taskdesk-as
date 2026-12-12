@@ -38,7 +38,7 @@
 #         it (or when the folder cannot be made) a unit gets a fresh private /tmp as before. tmp-purge deletes a task's
 #         folders (the task was deleted); tmp-sweep deletes the person's folders not in its keep list, not used for a
 #         day and with no running unit (archived or deleted tasks).
-# --relay (modes claude, codex, agy) the agent runs under the relay (taskdesk-relay.mjs, installed next to this file),
+# --relay (modes claude, codex, agy, acp-*) the agent runs under the relay (taskdesk-relay.mjs, installed next to this file),
 #         which holds its stdin and stdout in the unit: the unit is started on its own (no --wait/--pipe), then this process
 #         becomes an attach to it as the person. When the service restarts, the session keeps running, and
 #         `attach <unit> <offset>` connects again (everything the relay still has after <offset> comes first; exit 75:
@@ -328,7 +328,7 @@ while [ $# -gt 0 ]; do
       ;;
     --relay)
       shift
-      case "$mode" in claude|codex|agy) ;; *) die "--relay is for the modes claude, codex and agy (relay-modes)" ;; esac
+      case "$mode" in claude|codex|agy|acp-*) ;; *) die "--relay is for the modes claude, codex, agy and acp-* (relay-modes) (relay-acp)" ;; esac
       [ -x "$RELAY_BIN" ] || { [ -f "$RELAY" ] && [ -x "$NODE" ]; } || die "--relay: $RELAY_BIN, or $RELAY with $NODE, is missing"
       relay=1
       ;;

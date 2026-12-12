@@ -98,7 +98,9 @@ test('runAsCommand: the acp modes of the table, nothing else', () => {
   const cmd = runAsCommand(p, 'acp-kiro', ['acp'], { cwd: '/home/td-alice/x', unit: 'td-task-a' });
   assert.deepEqual(cmd.args.slice(2, 6), ['start', 'td-alice', 'acp-kiro', 'td-task-a']);
   assert.throws(() => runAsCommand(p, 'acp-unknown', [], { cwd: '/home/td-alice' }), /unknown mode/);
-  assert.throws(() => runAsCommand(p, 'acp-kiro', [], { cwd: '/home/td-alice', relay: true }), /no relay/);
+  // ACP agents run under the relay too (a turn outlives a restart of the service; acpreattach.test.ts).
+  assert.ok(runAsCommand(p, 'acp-kiro', [], { cwd: '/home/td-alice', relay: true }).args.includes('--relay'));
+  assert.throws(() => runAsCommand(p, 'pty', [], { cwd: '/home/td-alice', relay: true }), /no relay/);
 });
 
 test('the acp engine: runs as the owner on a shared server, supports rewind and manual compaction', () => {

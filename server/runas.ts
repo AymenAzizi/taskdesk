@@ -44,7 +44,7 @@ const wrapperPath = () => process.env.TASKDESK_RUNAS_WRAPPER || '/usr/local/libe
 const relayPath = () => process.env.TASKDESK_RUNAS_RELAY || '/usr/local/libexec/taskdesk-relay.mjs';
 
 const MODES = new Set<RunAsMode>(['claude', 'agy', 'codex', 'pty', 'dev', 'kit', 'git', 'incognito', 'incognito-put', ...WRAPPER_MODES]);
-/** Modes that may run under the relay (the wrapper's --relay). */
+/** Modes that may run under the relay (the wrapper's --relay); the acp-* modes too (wrapperHasAcpRelay). */
 const RELAY_MODES = new Set<RunAsMode>(['claude', 'codex', 'agy']);
 const BOX = /^[a-z0-9][a-z0-9-]{0,59}$/;
 const UNIT = /^td-[a-z0-9-]{1,60}$/;
@@ -104,7 +104,7 @@ export function runAsCommand(person: RunAsPerson, mode: RunAsMode, argv: string[
   const boxed = mode === 'incognito' || mode === 'incognito-put';
   if (boxed !== !!opts.box) throw new Error(boxed ? `runAs: ${mode} needs a box` : 'runAs: a box is only for the incognito modes');
   if (opts.box && !BOX.test(opts.box)) throw new Error(`runAs: bad box name ${opts.box}`);
-  if (opts.relay && !RELAY_MODES.has(mode)) throw new Error(`runAs: no relay for mode ${mode}`);
+  if (opts.relay && !RELAY_MODES.has(mode) && !mode.startsWith('acp-')) throw new Error(`runAs: no relay for mode ${mode}`);
   // An incognito box has a /tmp of its own: never the task's.
   const tmp = boxed ? null : opts.tmp === undefined ? tmpKeyOfUnit(unit) : opts.tmp;
   if (tmp && !TMP_KEY.test(tmp)) throw new Error(`runAs: bad tmp key ${tmp}`);
@@ -243,6 +243,15 @@ export function wrapperHasIncognito(file = wrapperPath()): boolean {
 }
 
 /** The wrapper also runs Codex and agy under the relay (an older one has --relay only for mode claude). */
+/** The wrapper also runs ACP agents (modes acp-*) under the relay: their turns outlive a restart of the service. */
+export function wrapperHasAcpRelay(file = wrapperPath(), relay = relayPath()): boolean {
+  try {
+    return fs.readFileSync(file, 'utf8').includes('(relay-acp)') && fs.existsSync(relay);
+  } catch {
+    return false;
+  }
+}
+
 export function wrapperHasEngineRelay(file = wrapperPath(), relay = relayPath()): boolean {
   try {
     return fs.readFileSync(file, 'utf8').includes('(relay-modes)') && fs.existsSync(relay);
@@ -380,13 +389,13 @@ function relaySpawn(person: RunAsPerson, opts: { cwd: string; unit: string; secr
 }
 
 /**
- * Codex or agy under the relay (the session outlives a restart of the service, like Claude Code's): a new session
+ * Codex, agy or an ACP agent under the relay (the session outlives a restart of the service, like Claude Code's): a new session
  * (`start … --relay`, the secrets first on stdin; `attach` unset) or an attach to the running one from `attach.from`
  * on. kill() ends the unit, detach() only the attach process.
  */
 export function engineRelay(
   person: RunAsPerson,
-  mode: 'codex' | 'agy',
+  mode: 'codex' | 'agy' | `acp-${string}`,
   argv: string[],
   opts: { cwd: string; unit: string; secrets?: Record<string, string>; account?: string; sharedFrom?: string; onStderr?: (d: string) => void; attach?: { from: number; replay?: string[] } },
 ): RelayChild {
@@ -400,7 +409,7 @@ export function engineRelay(
     if (cmd.stdinPrefix) proc.stdin!.write(cmd.stdinPrefix);
   }
   return new RelayChild(proc, {
-    proto: mode === 'agy' ? 'jsonrpc' : 'lines',
+    proto: mode === 'codex' ? 'lines' : 'jsonrpc',
     from: opts.attach?.from ?? 0,
     replay: opts.attach?.replay,
     onStderr: opts.onStderr,
