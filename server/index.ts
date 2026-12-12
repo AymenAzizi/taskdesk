@@ -14,8 +14,9 @@ import { AVATAR_PATH, serveAvatar } from './avatars.ts';
 import './cltshim.ts';
 import { startOpenModelRefresh } from './openmodels.ts';
 import { handleMacUpgrade } from './macchannel.ts';
+import { setMcpDispatch } from './mcpdispatch.ts';
 import { handleChromeBridgePair, handleChromeBridgeUpgrade } from './chromebridge.ts';
-import { startMacAgent } from './macagent.ts';
+import { serverMcp, startMacAgent } from './macagent.ts';
 import fs from 'node:fs';
 import http from 'node:http';
 import type net from 'node:net';
@@ -224,6 +225,7 @@ const onRequest: http.RequestListener = (req, res) => {
   }
   if (url.pathname.startsWith('/mcp/')) return handleMcpRequest(req, res, url);
   if (url.pathname.startsWith('/vaultmcp/')) return handleMcpRequest(req, res, url, true);
+  if (url.pathname.startsWith('/servermcp/')) return handleServerMcpRequest(req, res, url);
   // Incoming webhooks (routes/webhooks.ts): authenticated by per-person secret token so external tools can trigger
   // tasks over Tailscale Funnel or a reverse proxy where Tailscale-User-Login is absent. Off by default.
   if (url.pathname === '/webhook' || url.pathname.startsWith(WEBHOOK_PREFIX)) {
@@ -381,6 +383,52 @@ const onRequest: http.RequestListener = (req, res) => {
  *  but on the 127.0.0.1 port only: never over a unix socket (that is the proxy in front or the admin's scripts, not
  *  a task). Multiplayer: every local user can reach that port, so the request must carry its task's token
  *  (authz.ts mcpTokenFor, header MCP_TOKEN_HEADER). */
+/** One MCP message (or a batch) for a task's endpoint: its tools, one of its connectors, or a protected connector.
+ *  Null: only notifications (HTTP 202). Also what an agent on the person's computer sends over the channel. */
+async function dispatchMcp(taskId: string, connector: string, body: unknown, vault = false): Promise<unknown> {
+  const batch = Array.isArray(body) ? (body as Parameters<typeof handleMcp>[1][]) : [body as Parameters<typeof handleMcp>[1]];
+  const out = (await Promise.all(batch.map((m) => (vault ? handleVaultMcp(taskId, connector, m) : connector ? handleEngineMcp(taskId, connector, m) : handleMcp(taskId, m))))).filter((r) => r !== null);
+  return out.length ? (Array.isArray(body) ? out : out[0]) : null;
+}
+setMcpDispatch((taskId, connector, body) => dispatchMcp(taskId, connector, body));
+
+/**
+ * On the person's computer: an agent of a task that runs here for the server (Antigravity, an ACP agent; runner.ts
+ * acpTurn on the "my computer" place) reaches its Taskdesk tools through this computer's service, which passes the
+ * message over the channel (macagent.ts serverMcp); the server checks the task's owner and token. Loopback only.
+ */
+function handleServerMcpRequest(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
+  const [taskId, raw] = url.pathname.slice('/servermcp/'.length).split('/');
+  const host = requestHost(req);
+  if (viaSocket(req) || viaUnixSocket(req) || !isLoopback(req) || !['127.0.0.1', 'localhost'].includes(host) || req.headers['x-taskdesk'] !== '1' || typeof req.headers[MCP_TOKEN_HEADER] !== 'string') {
+    json(res, 403, { error: 'Forbidden' });
+    return;
+  }
+  if (req.method !== 'POST') {
+    res.writeHead(405, { allow: 'POST' }).end();
+    return;
+  }
+  let connector = '';
+  try {
+    connector = decodeURIComponent(raw ?? '');
+  } catch {
+    json(res, 400, { error: 'Bad connector name' });
+    return;
+  }
+  readBody(req)
+    .then(async (body) => {
+      const r = await serverMcp(taskId, connector, String(req.headers[MCP_TOKEN_HEADER]), body);
+      // 504, not 502: the bridge repeats a 502, and the server may have run the call before the channel went down.
+      if (!r) return json(res, 504, { error: 'The connection to the Taskdesk server dropped during this call; it may have run.' });
+      if (r.busy === true) return json(res, 429, { error: r.error });
+      if (r.forbidden === true) return json(res, 403, { error: r.error });
+      if (typeof r.error === 'string') return json(res, 500, { error: r.error });
+      if (r.body === null || r.body === undefined) res.writeHead(202).end();
+      else json(res, 200, r.body);
+    })
+    .catch((err) => json(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: err instanceof Error ? err.message : String(err) } }));
+}
+
 function handleMcpRequest(req: http.IncomingMessage, res: http.ServerResponse, url: URL, vault = false) {
   const host = requestHost(req);
   // /vaultmcp/<task>/<connector>: a protected connector of the task's person (vaultmcp.ts).
@@ -407,10 +455,9 @@ function handleMcpRequest(req: http.IncomingMessage, res: http.ServerResponse, u
   }
   readBody(req)
     .then(async (body) => {
-      const batch = Array.isArray(body) ? (body as Parameters<typeof handleMcp>[1][]) : [body as Parameters<typeof handleMcp>[1]];
-      const out = (await Promise.all(batch.map((m) => (vault ? handleVaultMcp(taskId, connector, m) : connector ? handleEngineMcp(taskId, connector, m) : handleMcp(taskId, m))))).filter((r) => r !== null);
-      if (!out.length) res.writeHead(202).end();
-      else json(res, 200, Array.isArray(body) ? out : out[0]);
+      const out = await dispatchMcp(taskId, connector, body, vault);
+      if (out === null) res.writeHead(202).end();
+      else json(res, 200, out);
     })
     .catch((err) => json(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: err instanceof Error ? err.message : String(err) } }));
 }

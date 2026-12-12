@@ -103,10 +103,10 @@ test('runAsCommand: the acp modes of the table, nothing else', () => {
   assert.throws(() => runAsCommand(p, 'pty', [], { cwd: '/home/td-alice', relay: true }), /no relay/);
 });
 
-test('the acp engine: runs as the owner on a shared server, supports rewind and manual compaction', () => {
+test('the acp engine: runs as the owner on a shared server and on other places, supports rewind and manual compaction', () => {
   assert.equal(can('acp', 'sharedServer'), true);
-  for (const c of ['rewind', 'compact', 'contextSize'] as const) assert.equal(ENGINES.acp[c], true, c);
-  for (const c of ['forkSession', 'liveMessages', 'incognito', 'elsewhere'] as const) assert.equal(ENGINES.acp[c], false, c);
+  for (const c of ['rewind', 'compact', 'contextSize', 'elsewhere', 'ssh'] as const) assert.equal(ENGINES.acp[c], true, c);
+  for (const c of ['forkSession', 'liveMessages', 'incognito'] as const) assert.equal(ENGINES.acp[c], false, c);
 });
 
 test('agentEnv: fixed env and PATH folders first', () => {
