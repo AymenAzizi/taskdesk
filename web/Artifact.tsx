@@ -771,14 +771,14 @@ export function ArtifactPane({ preview, onClose, hidden, onFail, taskId }: { pre
                         {tr("Ask the agent to fix it")}
                       </Button>
                     ) : (
-                      <Button size="sm" icon={<I.sparkle />} onClick={() => window.dispatchEvent(new CustomEvent("taskdesk:draft", { detail: { taskId, text: restartAsk({ url: preview.url, label: preview.label ?? "" }) } }))}>
+                      <Button size="sm" icon={<I.sparkle />} onClick={() => window.dispatchEvent(new CustomEvent("taskdesk:send", { detail: { taskId, text: restartAsk({ url: preview.url, label: preview.label ?? "" }) } }))}>
                         {tr("Ask the agent to start it")}
                       </Button>
                     )}
                   </div>
                 ) : (
                   <div className="preview-dead-row">
-                    <Button variant="primary" size="sm" icon={<I.sparkle />} onClick={() => window.dispatchEvent(new CustomEvent("taskdesk:draft", { detail: { taskId, text: restartAsk({ url: preview.url, label: preview.label ?? "" }) } }))}>
+                    <Button variant="primary" size="sm" icon={<I.sparkle />} onClick={() => window.dispatchEvent(new CustomEvent("taskdesk:send", { detail: { taskId, text: restartAsk({ url: preview.url, label: preview.label ?? "" }) } }))}>
                       {tr("Ask the agent to start it")}
                     </Button>
                   </div>

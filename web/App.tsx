@@ -3194,6 +3194,15 @@ export function App() {
     },
     [task, events, flash, mutate, sendNow, decided, openReport, openGithubTask],
   );
+  // A preview's "Ask the agent to start it" sends its message at once (no stop in the reply box).
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent).detail as { taskId: string; text: string };
+      if (d?.taskId === task?.id && d.text) void reply(d.text, "continue");
+    };
+    window.addEventListener("taskdesk:send", on);
+    return () => window.removeEventListener("taskdesk:send", on);
+  }, [task?.id, reply]);
   // Send while dictated text is still being written down (voicetext.ts): the message shows at once ("Transcribing…").
   // With Taskdesk transcribing, the service gets the recording's id and waits for the text itself (leaving the task or
   // closing the app loses nothing); with Apple Speech on this Mac the app waits for the text and sends it then.
