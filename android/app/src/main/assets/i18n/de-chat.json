@@ -177,5 +177,7 @@
   "Write your own answer": "Eigene Antwort schreiben",
   "Skip this question": "Diese Frage überspringen",
   "Skip": "Überspringen",
-  "Submit": "Absenden"
+  "Submit": "Absenden",
+  "Waiting for room: {reason}": "Wartet auf Platz: {reason}",
+  "step {step} of {of}": "Schritt {step} von {of}"
 }

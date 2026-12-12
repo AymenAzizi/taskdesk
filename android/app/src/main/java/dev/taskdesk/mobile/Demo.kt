@@ -397,6 +397,14 @@ object Demo {
         fun work() { t.putAll(mapOf("busy" to true, "status" to "working", "pending" to null, "asking" to false, "remindAt" to null, "now" to mutableMapOf("text" to "Working on it"))); s.workUntil[id] = now + WORK_MS }
         fun lastDone() = list.lastOrNull { it["kind"] == "done" }
         when (p.getOrNull(3)) {
+            // Read or unread for the demo person (server `seen`): only the mark changes, not the task's news time; a newer
+            // updatedAt would make the open chat unread again and the app mark it read in an endless loop.
+            "seen" -> {
+                @Suppress("UNCHECKED_CAST") val seen = (t["seen"] as? Map<String, Any?>)?.toMutableMap() ?: mutableMapOf()
+                seen[s.me["person"] as String] = if (b["unread"] == true) -1.0 else now.toDouble()
+                t["seen"] = seen
+                return OK
+            }
             "reply" -> {
                 // An offer card's "Fix it on GitHub": the card is answered and a new task takes it to GitHub.
                 if (b["text"] == "bug-github") {

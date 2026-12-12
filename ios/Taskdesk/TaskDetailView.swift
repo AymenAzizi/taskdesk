@@ -774,7 +774,7 @@ struct TaskDetailView: View {
     /// The Working line with what the agent does right now (Task.now) and Stop.
     private var workingLine: some View {
         HStack(spacing: 8) {
-            Dot(tone: .ok)
+            WorkWave().frame(height: 16)
             let busy = task?.busy == true || outbox.contains { $0.accepted }
             if let wait = task?.placeWait, task?.busy != true {
                 // Waiting for room (server/placement.ts): the web's chip and its Start now.

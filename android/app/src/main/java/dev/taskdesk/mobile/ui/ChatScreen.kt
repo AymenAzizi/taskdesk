@@ -511,6 +511,11 @@ fun ChatScreen(
                 }
                 if (e.id == archiveUnder) TextButton(onClick = actions.archive) { Text(tr("Archive##verb")) }
             }
+            // The agent works (or a reply is on its way to it): the Working line, as on the web and the iPhone, so a sent
+            // message never looks unanswered while the agent thinks.
+            if (task != null && !archived && (sending || task.busy || task.status == "working")) {
+                item(key = "working") { WorkingLine(task, enabled = !offline, onStop = actions.stop, onStartNow = actions.startNow) }
+            }
             // The agent stopped (the person's Stop, or an error it could not get past after its own tries): the web's
             // "The agent stopped · Resume" line; Resume lets it go on where it was (POST /api/tasks/:id/resume).
             if (task != null && !archived && !task.busy && task.status == "input" && task.pending in setOf("error", "stopped")) {

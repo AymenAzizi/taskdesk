@@ -1149,13 +1149,21 @@ class Store(app: Application) : AndroidViewModel(app) {
         act(t.id, "pin", mapOf("on" to on)) { ok -> if (ok) toast.value = Toast(if (on) tr("Pinned") else tr("Unpinned")) else refresh() }
     }
 
+    /** The news time each task was last marked read for (markSeen). */
+    private val seenSent = java.util.concurrent.ConcurrentHashMap<String, Double>()
+
     /** Mark a task read (looked at) or unread for me (POST /api/tasks/<id>/seen {unread}); the title turns bold or plain at once. */
     fun markSeen(t: TaskItem, unread: Boolean) {
         val who = viewer.person ?: ""
         if (Unread.isUnread(t, who) == unread) return
+        // The open chat is marked read with every list load: once per news time, so a server that does not keep the mark
+        // (an older one, the demo before) cannot start a loop of list load, mark read, list load.
+        val news = (t.viewAt ?: t.updatedAt)
+        if (!unread && seenSent[t.id] == news) return
+        if (unread) seenSent.remove(t.id) else seenSent[t.id] = news
         val seen = (t.seen ?: emptyMap()) + (who to if (unread) -1.0 else System.currentTimeMillis().toDouble())
         tasks.value = tasks.value.map { if (it.id == t.id) it.copy(seen = seen) else it }
-        act(t.id, "seen", mapOf("unread" to unread)) { ok -> if (!ok) refresh() }
+        act(t.id, "seen", mapOf("unread" to unread)) { ok -> if (!ok) { seenSent.remove(t.id); refresh() } }
     }
 
     /** One call of the chat (compact, place, send-now, cancel-queued, unremind, …); `done` says whether it went through. */

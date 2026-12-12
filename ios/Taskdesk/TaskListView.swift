@@ -1017,24 +1017,33 @@ enum RowWave {
     }
 }
 
+/// Three waving dots: the app's one sign that an agent works (a task row's mark, the chat's Working line). The wave runs
+/// on the wall clock, not on each view's own start, so every working sign waves in step (web `RowMark`: 1.6 s, a dot
+/// every 0.2 s).
+struct WorkWave: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(paused: reduceMotion)) { ctx in
+            HStack(spacing: 3) {
+                ForEach(0..<3, id: \.self) { i in
+                    let w = RowWave.level(at: ctx.date.timeIntervalSinceReferenceDate, dot: i)
+                    Circle().fill(Palette.live).frame(width: 5, height: 5)
+                        .offset(y: -3 * w).opacity(0.3 + 0.7 * w)
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 struct RowMark: View {
     let mark: RowStatus.Mark
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
             if mark == .working {
-                // The wave runs on the wall clock, not on each row's own start, so every working row waves in step
-                // (web `RowMark`: 1.6 s, a dot every 0.2 s).
-                TimelineView(.animation(paused: reduceMotion)) { ctx in
-                    HStack(spacing: 3) {
-                        ForEach(0..<3, id: \.self) { i in
-                            let w = RowWave.level(at: ctx.date.timeIntervalSinceReferenceDate, dot: i)
-                            Circle().fill(Palette.live).frame(width: 5, height: 5)
-                                .offset(y: -3 * w).opacity(0.3 + 0.7 * w)
-                        }
-                    }
-                }
+                WorkWave()
             } else {
                 let (icon, color) = style
                 Image(systemName: icon).font(.system(size: 20, weight: .medium)).foregroundStyle(color)

@@ -483,6 +483,22 @@ internal fun rowWave(ms: Long, dot: Int): Float {
     return (tri * tri * (3 - 2 * tri)).toFloat()
 }
 
+/** Three waving dots: the app's one sign that an agent works (a task row's mark, the chat's Working line). The wave
+ * runs on the wall clock, not on each view's own start, so every working sign waves in step (web `RowMark`: 1.6 s, a
+ * dot every 0.2 s). */
+@Composable
+fun WorkWave(modifier: Modifier = Modifier) {
+    val p = LocalPalette.current
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { withFrameNanos { now = System.currentTimeMillis() } } }
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+        for (i in 0..2) {
+            val w = rowWave(now, i)
+            Box(Modifier.offset(y = (-3f * w).dp).size(5.dp).background(p.live.copy(alpha = 0.3f + 0.7f * w), CircleShape))
+        }
+    }
+}
+
 /** The status icon at the start of a task row (web/rowstatus.ts `rowMark`; the desktop's Lucide icons, drawn with the
  * nearest Material ones): a circle ? when it is the person's turn, a key for a passkey, a circled check when done, an
  * alert circle for an error, a gauge for a limit, three waving dots while it works. No filled disc. */
@@ -491,16 +507,7 @@ private fun RowMark(mark: RowStatus.Mark) {
     val p = LocalPalette.current
     val box = Modifier.size(26.dp)
     if (mark == RowStatus.Mark.WORKING) {
-        // The wave runs on the wall clock, not on each row's own start, so every working row waves in step
-        // (web `RowMark`: 1.6 s, a dot every 0.2 s).
-        var now by remember { mutableStateOf(System.currentTimeMillis()) }
-        LaunchedEffect(Unit) { while (true) { withFrameNanos { now = System.currentTimeMillis() } } }
-        Row(box, horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-            for (i in 0..2) {
-                val w = rowWave(now, i)
-                Box(Modifier.offset(y = (-3f * w).dp).size(5.dp).background(p.live.copy(alpha = 0.3f + 0.7f * w), CircleShape))
-            }
-        }
+        WorkWave(box)
         return
     }
     val (icon, tint) = when (mark) {
