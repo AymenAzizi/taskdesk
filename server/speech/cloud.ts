@@ -7,6 +7,7 @@ import { readKeyFor } from '../providers.ts';
 import { isMultiplayer } from '../people.ts';
 import { internalAddress } from '../netaddr.ts';
 import type { Cloud, CloudProvider } from './prefs.ts';
+import { openaiUrl } from './openaibase.ts';
 
 export const KEY_NAMES: Record<CloudProvider, string> = {
   openai: 'OPENAI_API_KEY',
@@ -44,6 +45,11 @@ export function cloudKey(provider: CloudProvider, person: string | null | undefi
   if (provider === 'openai') return process.env.TASKDESK_SECRET_OPENAI_KEY?.trim() || null;
   if (provider === 'openrouter') return process.env.TASKDESK_SECRET_OPENROUTER_KEY?.trim() || null;
   return null;
+}
+
+/** The server's own OpenAI key from the env (either name), if any. */
+function serverOpenaiKey(): string | null {
+  return process.env[`TASKDESK_SECRET_${KEY_NAMES.openai}`]?.trim() || process.env.TASKDESK_SECRET_OPENAI_KEY?.trim() || null;
 }
 
 /** Whether a cloud choice can run now: a key (a custom endpoint may go without), and an address for a custom one. */
@@ -109,7 +115,9 @@ export function cloudRequest(c: Cloud, key: string | null, wav: Buffer, language
   }
   // xAI ignores options after the file part.
   file();
-  const url = c.provider === 'custom' ? customUrl(c.url ?? '') : URLS[c.provider as keyof typeof URLS];
+  // The server's own OpenAI key goes where TASKDESK_OPENAI_BASE_URL says (a gateway may hold the real one); a person's
+  // own OpenAI key always goes to OpenAI itself.
+  const url = c.provider === 'custom' ? customUrl(c.url ?? '') : c.provider === 'openai' && key && key === serverOpenaiKey() ? openaiUrl('/audio/transcriptions') : URLS[c.provider as keyof typeof URLS];
   return { url, init: { method: 'POST', headers: key ? { authorization: `Bearer ${key}` } : {}, body: form } };
 }
 

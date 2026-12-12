@@ -15,6 +15,7 @@ import { abortError, engineSupported, localTranscribe as modelTranscribe, speech
 import { mainCleanupModel, providerCleanup } from './speech/llm.ts';
 import { DEFAULT_CLEANUP_PROMPT, allWords, languagesOf, speechPrefs, spokenLanguage, type SpeechPrefs } from './speech/prefs.ts';
 import { download, ensureSilero, installedPath, isReady, sileroPath } from './speech/store.ts';
+import { openaiUrl } from './speech/openaibase.ts';
 import { makeSpeechTextCorrector, removeSpeechFillerWords } from './speech/words.ts';
 import { AMBIGUOUS_MARKS, applySnippets, spokenMarks } from './dictformat.ts';
 
@@ -244,7 +245,7 @@ function engines(person: string | null | undefined, voice: boolean): Engine[] {
   const oa = CLOUD_KEY();
   const or = voice || !oa ? openRouterKey(person) : null;
   if (or) out.push({ name: `OpenRouter ${VOICE_STT}`, url: 'https://openrouter.ai/api/v1/audio/transcriptions', key: or, model: VOICE_STT, ms: Number(process.env.TASKDESK_VOICE_STT_WAIT_MS) || 20_000 });
-  const openai = (model: string): Engine => ({ name: `OpenAI ${model}`, url: 'https://api.openai.com/v1/audio/transcriptions', key: oa, model, ms: 60_000 });
+  const openai = (model: string): Engine => ({ name: `OpenAI ${model}`, url: openaiUrl('/audio/transcriptions'), key: oa, model, ms: 60_000 });
   if (oa) out.push(openai(CLOUD_STT));
   if (oa && CLOUD_STT_RETRY !== CLOUD_STT && CLOUD_STT_RETRY !== 'off') out.push(openai(CLOUD_STT_RETRY));
   return out;
@@ -328,7 +329,7 @@ export async function merge(first: string, second: string): Promise<string> {
   try {
     const out = (
       await chat(
-        'https://api.openai.com/v1/chat/completions',
+        openaiUrl('/chat/completions'),
         { authorization: `Bearer ${CLOUD_KEY()}` },
         { model: CLOUD_LLM, temperature: 0, max_tokens: Math.min(2048, Math.round(Math.max(a.length, b.length) / 2) + 64), messages: [{ role: 'system', content: MERGE_PROMPT }, { role: 'user', content: `<t1>${a}</t1>\n<t2>${b}</t2>` }] },
       )
@@ -791,7 +792,7 @@ export async function cleanup(raw: string, person?: string | null, draft?: BoxDr
     await ensureLlm();
     out = await chat(`http://127.0.0.1:${LLM_PORT}/v1/chat/completions`, {}, { messages, temperature: 0, max_tokens, cache_prompt: true });
   } else if (CLOUD_KEY()) {
-    out = await chat('https://api.openai.com/v1/chat/completions', { authorization: `Bearer ${CLOUD_KEY()}` }, { model: CLOUD_LLM, messages, temperature: 0, max_tokens });
+    out = await chat(openaiUrl('/chat/completions'), { authorization: `Bearer ${CLOUD_KEY()}` }, { model: CLOUD_LLM, messages, temperature: 0, max_tokens });
   } else throw new Error('cleanup-not-installed');
   return done(keepCleaned(text, out.replace(/<\/?dictation>/g, '').trim()));
 }

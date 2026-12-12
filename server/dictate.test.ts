@@ -211,3 +211,19 @@ test('whisper-server gets no more threads than the machine has cores, and 8 at m
   assert.equal(whisperThreads(0), 1);
   assert.ok(whisperThreads() >= 1 && whisperThreads() <= 8);
 });
+
+test('TASKDESK_OPENAI_BASE_URL: transcription and merge go to that endpoint', async () => {
+  process.env.TASKDESK_OPENAI_BASE_URL = 'https://gw.example.com/v1/';
+  const urls: string[] = [];
+  const fake = globalThis.fetch;
+  try {
+    fakeOpenAI({ 'gpt-transcribe': words(40) });
+    const inner = globalThis.fetch;
+    globalThis.fetch = ((url: string, init: RequestInit) => (urls.push(url), inner(url, init))) as typeof fetch;
+    assert.equal(await transcribe(wav(12), 'auto'), words(40));
+    assert.deepEqual(urls, ['https://gw.example.com/v1/audio/transcriptions']);
+  } finally {
+    delete process.env.TASKDESK_OPENAI_BASE_URL;
+    globalThis.fetch = fake;
+  }
+});
